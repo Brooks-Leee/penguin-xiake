@@ -233,7 +233,7 @@ const CANOPY = {
 function buildProps(W) {
   const R = rng(20261207);
   const out = { pos: [], nor: [], col: [], idx: [] };
-  const colliders = [], blossoms = [], spots = [];
+  const colliders = [], blossoms = [], spots = [], trunks = [];
   const CYL = geoCylinder(9);
   const SPAWN = { x: -3.5, z: -4.5 };
   const free = (x, z, r) => spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > s[2] + r);
@@ -263,6 +263,7 @@ function buildProps(W) {
     }
     colliders.push({ x, z, r: tr + 0.24 });
     spots.push([x, z, cr * 0.9]);
+    trunks.push([x, z]);
     if (kind === 'blossom') blossoms.push({ x, z, y: cy, r: cr * 1.3 });
   }
 
@@ -344,21 +345,112 @@ function buildProps(W) {
     if (!free(x, z, sz + 0.3)) continue;
     addRock(x, z, sz, R() < 0.5);
   }
+  // 灌木：成团的小树丛，随风轻摆，有的开着小白花
+  const BUSH = [[0.07, 0.17, 0.035], [0.1, 0.21, 0.04], [0.055, 0.15, 0.05], [0.13, 0.2, 0.05]];
+  function addBush(x, z, r) {
+    const g = W.heightAt(x, z), tint = BUSH[(R() * BUSH.length) | 0], bloom = R() < 0.35;
+    const nb = 3 + ((R() * 3) | 0);
+    for (let b = 0; b < nb; b++) {
+      const a = R() * TAU, d = b === 0 ? 0 : r * (0.4 + R() * 0.4);
+      const br = b === 0 ? r : r * (0.55 + R() * 0.3);
+      const bx = x + Math.cos(a) * d, bz = z + Math.sin(a) * d, by = g + br * 0.42;
+      const mb = M4.create(); M4.translate(mb, bx, by, bz); M4.rotY(mb, R() * TAU); M4.scale(mb, br, br * 0.8, br);
+      pushGeo(out, blobGeo(R() * 50, 0.26), mb, (lp, wp) => {
+        const up = clamp((wp[1] - g) / (r * 1.3), 0, 1), ao = 0.32 + 0.68 * Math.pow(up, 0.8);
+        const sp = 0.86 + 0.28 * vnoise(wp[0] * 4.1, wp[2] * 4.1 + wp[1] * 3, 17);
+        const fl = bloom && up > 0.35 && vnoise(wp[0] * 11, wp[2] * 11 + wp[1] * 9, 19) > 0.7;
+        const c = fl ? [0.72, 0.7, 0.66] : tint;
+        return [c[0] * ao * sp, c[1] * ao * sp, c[2] * ao * sp, 0.1 + 0.28 * up];
+      });
+    }
+    colliders.push({ x, z, r: r * 0.7 });
+    spots.push([x, z, r]);
+  }
+  let bushes = 0;
+  for (let i = 0; i < 4000 && bushes < 48; i++) {
+    const x = (R() - 0.5) * 84, z = (R() - 0.5) * 84;
+    if (pondS(x, z) < 1.35 || W.pathDist(x, z) < 1.5 || Math.hypot(x - SPAWN.x, z - SPAWN.z) < 4.5 || W.heightAt(x, z) > 3) continue;
+    if (fbm(x * 0.07 + 5, z * 0.07 + 17, 2, 71) < 0.52) continue;
+    const r = 0.42 + R() * 0.42;
+    if (!free(x, z, r + 0.5)) continue;
+    addBush(x, z, r); bushes++;
+  }
+  // 蘑菇：树根旁和石头边一小簇，伞盖高出草尖
+  const capGeo = geoSphere(5, 10);
+  function addMushrooms(cx, cz) {
+    const red = R() < 0.45, n = 2 + ((R() * 4) | 0);
+    for (let k = 0; k < n; k++) {
+      const a = R() * TAU, d = k === 0 ? 0 : 0.12 + R() * 0.3, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      const g = W.heightAt(x, z), s = (0.65 + R() * 0.55) * (k === 0 ? 1.25 : 1);
+      const h = 0.3 * s, cr = 0.13 * s;
+      const ms = M4.create(); M4.translate(ms, x, g - 0.03, z); M4.rotX(ms, (R() - 0.5) * 0.35); M4.rotZ(ms, (R() - 0.5) * 0.35);
+      const st = M4.clone(ms); M4.scale(st, cr * 0.28, h, cr * 0.28);
+      pushGeo(out, CYL, st, (lp) => [0.5 + lp[1] * 0.1, 0.46 + lp[1] * 0.09, 0.36 + lp[1] * 0.06, 0]);
+      const cp = M4.clone(ms); M4.translate(cp, 0, h, 0); M4.scale(cp, cr, cr * (red ? 0.62 : 0.5), cr);
+      const capC = red ? [0.42, 0.045, 0.025] : [0.34, 0.2, 0.1];
+      pushGeo(out, capGeo, cp, (lp) => (lp[1] < -0.15 ? [0.42, 0.38, 0.3, 0] : [capC[0] * (0.8 + 0.3 * lp[1]), capC[1] * (0.8 + 0.3 * lp[1]), capC[2] * (0.8 + 0.3 * lp[1]), 0]));
+      if (red) for (let j = 0; j < 5; j++) {
+        const da = R() * TAU, dr = 0.25 + R() * 0.5, dy = Math.sqrt(1 - dr * dr);
+        const md = M4.clone(cp); M4.translate(md, Math.cos(da) * dr, dy * 1.01, Math.sin(da) * dr); M4.scale(md, 0.12, 0.05, 0.12);
+        pushGeo(out, capGeo, md, () => [0.78, 0.74, 0.68, 0]);
+      }
+    }
+  }
+  for (let i = 0; i < 34; i++) {
+    let x, z;
+    if (i < 24 && trunks.length) { const t = trunks[(R() * trunks.length) | 0], a = R() * TAU, d = 0.55 + R() * 0.9; x = t[0] + Math.cos(a) * d; z = t[1] + Math.sin(a) * d; }
+    else { x = (R() - 0.5) * 80; z = (R() - 0.5) * 80; }
+    if (pondS(x, z) < 1.3 || W.pathDist(x, z) < 1.2 || W.heightAt(x, z) < 0.3 || Math.hypot(x - SPAWN.x, z - SPAWN.z) < 2) continue;
+    addMushrooms(x, z);
+  }
+  // 小路边和岸边的碎石子
+  for (let i = 0; i < 3000 && spots.length < 330; i++) {
+    const x = (R() - 0.5) * 84, z = (R() - 0.5) * 84, pd = W.pathDist(x, z), s = pondS(x, z);
+    if (!((pd > 0.6 && pd < 2.4) || (s > 0.95 && s < 1.2))) continue;
+    if (s < 0.95 || Math.hypot(x - SPAWN.x, z - SPAWN.z) < 1.5) continue;
+    const sz = 0.05 + R() * 0.11;
+    if (!free(x, z, sz + 0.05)) continue;
+    addRock(x, z, sz, R() < 0.6);
+  }
   W.props = { pos: new Float32Array(out.pos), nor: new Float32Array(out.nor), col: new Float32Array(out.col), idx: new Uint32Array(out.idx) };
   W.colliders = colliders;
   W.blossoms = blossoms;
 
   // 野花：成簇，颜色按大块噪声分区
   const flowers = [];
-  for (let i = 0; i < 30000 && flowers.length < 900; i++) {
+  for (let i = 0; i < 60000 && flowers.length < 1800; i++) {
     const x = (R() - 0.5) * 84, z = (R() - 0.5) * 84;
-    if (W.grassAt(x, z) < 0.6 || W.pathAt(x, z) > 0.05 || W.heightAt(x, z) < 0.35) continue;
-    if (fbm(x * 0.09 + 40, z * 0.09 + 13, 2, 31) < 0.56) continue;
+    if (W.grassAt(x, z) < 0.55 || W.pathAt(x, z) > 0.05 || W.heightAt(x, z) < 0.35) continue;
+    const dn = fbm(x * 0.1 + 40, z * 0.1 + 13, 2, 31);
+    if (dn < 0.53 && R() > 0.04) continue;
     if (!spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > s[2] * 0.8)) continue;
-    const hue = Math.floor(fbm(x * 0.03 + 7, z * 0.03 + 2, 2, 41) * 9.99) % 5;
+    const hue = R() < 0.1 ? (R() * 5) | 0 : Math.floor(fbm(x * 0.075 + 7, z * 0.075 + 2, 2, 41) * 9.99) % 5;
     flowers.push({ x, z, hue, s: 0.8 + R() * 0.5, cutT: -99 });
   }
   W.flowers = flowers;
+
+  // 蒲公英：绒球一碰就散
+  const dand = [];
+  for (let i = 0; i < 40000 && dand.length < 240; i++) {
+    const x = (R() - 0.5) * 84, z = (R() - 0.5) * 84;
+    if (W.grassAt(x, z) < 0.5 || W.pathAt(x, z) > 0.05 || W.heightAt(x, z) < 0.35) continue;
+    if (fbm(x * 0.11 + 31, z * 0.11 + 2, 2, 91) < 0.55) continue;
+    if (!spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > s[2] * 0.8)) continue;
+    dand.push({ x, z, s: 1.15 + R() * 0.5, blown: 0, t: -99 });
+  }
+  W.dandelions = dand;
+
+  // 狗尾巴草：草里一丛丛冒出来的毛穗
+  const fox = [];
+  for (let i = 0; i < 60000 && fox.length < 1600 * 4; i++) {
+    const x = (R() - 0.5) * 84, z = (R() - 0.5) * 84;
+    if (W.grassAt(x, z) < 0.55 || W.pathAt(x, z) > 0.05 || W.heightAt(x, z) < 0.32) continue;
+    const cl = fbm(x * 0.13 + 21, z * 0.13 + 5, 2, 81);
+    if (cl < 0.56 && R() > 0.06) continue;
+    if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 1.2) continue;
+    fox.push(x, z, (1.0 + R() * 0.4) * (0.85 + 0.3 * smoothstep(0.56, 0.7, cl)), R());
+  }
+  W.foxtails = new Float32Array(fox);
 
   // 睡莲：池中成片
   const lilies = [];

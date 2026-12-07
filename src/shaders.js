@@ -101,6 +101,20 @@ vec2 bendAt(vec2 pos,float ground,float rnd,out float cut,out float gust){
   cut=inter2At(pos).x;
   return b;
 }
+// 草色场：大块色斑、中等团块、零星枯黄。草和草下的地面共用，颜色才接得上。hm 是这一处草的高度倍数
+vec3 grassTint(vec2 p,out float hm){
+  float n1=textureLod(uNoise,p*0.0187+vec2(0.31,0.17),0.0).g;
+  float n2=textureLod(uNoise,p*0.071+vec2(0.63,0.41),0.0).b;
+  float n3=textureLod(uNoise,p*0.23+vec2(0.11,0.77),0.0).r;
+  float n4=textureLod(uNoise,p*0.0093+vec2(0.83,0.59),0.0).r;
+  vec3 lush=vec3(0.085,0.22,0.034), fresh=vec3(0.21,0.31,0.058), dry=vec3(0.32,0.28,0.1), cool=vec3(0.055,0.17,0.075);
+  vec3 c=mix(lush,fresh,smoothstep(0.3,0.72,n1*0.75+n4*0.25));
+  c=mix(c,cool,smoothstep(0.5,0.78,1.0-n2)*0.5);
+  c=mix(c,dry,smoothstep(0.6,0.8,n2*0.5+n3*0.38+n4*0.18)*0.85);
+  c*=0.9+0.2*n3;
+  hm=(0.5+0.75*smoothstep(0.22,0.8,n2))*(0.7+0.6*smoothstep(0.3,0.76,n3))*(0.85+0.3*n4);
+  return c;
+}
 `;
 
 SH.fsq = `
@@ -123,7 +137,8 @@ void main(){
   vec3 N=normalize(vN);
   float y=vWP.y;
   float n1=texture(uNoise,vWP.xz*0.07).r, n2=texture(uNoise,vWP.xz*0.45).g, n3=texture(uNoise,vWP.xz*1.7).b;
-  vec3 soil=mix(vec3(0.018,0.03,0.009),vec3(0.04,0.036,0.016),n1);
+  float hmT; vec3 gt=grassTint(vWP.xz,hmT);
+  vec3 soil=mix(mix(vec3(0.045,0.04,0.02),vec3(0.06,0.05,0.026),n1),gt*vec3(0.5,0.56,0.45)*(0.85+0.3*n3),smoothstep(0.05,0.45,w.g));
   vec3 dirt=mix(vec3(0.15,0.1,0.055),vec3(0.22,0.16,0.09),n2)*(0.85+0.3*n3);
   vec3 sand=mix(vec3(0.26,0.2,0.12),vec3(0.34,0.27,0.17),n2)*(0.9+0.2*n3);
   vec3 c=mix(soil,dirt,smoothstep(0.15,0.65,w.b));
@@ -141,7 +156,9 @@ void main(){
     N=normalize(N+vec3(fx,0.0,fz)*2.5);
     // 倒伏的草铺在地面上，盖住深色泥土
     float mat=smoothstep(0.7,1.35,length(DECA(texture(uInter,iu)).xy))*smoothstep(0.1,0.4,w.g);
-    c=mix(c,vec3(0.13,0.19,0.05)*(0.8+0.4*n3),mat*0.85);
+    c=mix(c,gt*(0.8+0.3*n3),mat*0.85);
+    float cutG=texture(uInter2,iu).x*smoothstep(0.1,0.4,w.g);
+    c=mix(c,gt*vec3(0.95,0.9,0.7)+vec3(0.02,0.018,0.0),cutG*0.7);
   }
   c*=1.0-fp*0.3;
   // 湿沙与水下河床
@@ -194,8 +211,8 @@ void main(){
   bool reed=r2.x<w.a*0.5;
   if(!reed) s*=clamp((w.g-r2.y)*12.0+0.5,0.0,1.0);
   if(s<0.02){ gl_Position=vec4(0.0,0.0,-2.0,1.0); vWP=vec3(0.0); vN=vec3(0.0,1.0,0.0); vInfo=vec4(0.0); vBase=vec3(0.0); vTip=vec3(0.0); vGust=0.0; return; }
-  float patchN=textureLod(uNoise,pos*0.013+0.37,0.0).r;
-  float hgt=mix(0.26,0.62,r2.z)*(0.55+0.85*patchN)*(1.0-w.b*0.6);
+  float hm; vec3 tint=grassTint(pos,hm);
+  float hgt=min(mix(0.27,0.62,r2.z)*hm,0.95)*(1.0-w.b*0.6);
   float wid=mix(0.03,0.05,r2.w)*uWidthMul;
   if(reed){ hgt=mix(0.75,1.3,r2.z); wid=0.028*uWidthMul; }
   float cut, gust;
@@ -223,10 +240,10 @@ void main(){
   P+=S*side*wt*0.5;
   vec3 N=normalize(cross(S,T));
   N=normalize(N+S*side*0.45);
-  float hueN=textureLod(uNoise,pos*0.031+0.71,0.0).g;
-  vec3 tip=mix(vec3(0.11,0.27,0.04),vec3(0.3,0.32,0.08),clamp(smoothstep(0.5,0.85,hueN)*0.9+(r2.y-0.5)*0.3,0.0,1.0));
-  tip*=0.8+0.4*r1.y;
-  vec3 base=vec3(0.012,0.028,0.008);
+  vec3 tip=tint*(1.0+(r2.y-0.5)*0.3)*(0.84+0.32*r1.y);
+  tip=mix(tip,vec3(0.36,0.31,0.12),step(0.955,fract(r2.w*13.7))*0.85);
+  tip=mix(tip,tip*vec3(1.15,1.05,0.8),smoothstep(0.55,0.9,hgt));
+  vec3 base=tint*vec3(0.2,0.24,0.18);
   if(reed){ tip=vec3(0.15,0.25,0.055)*(0.8+0.4*r1.y); base=vec3(0.022,0.045,0.018); }
   // 被踩倒的草整片躺平，根部不再被遮挡，看上去是一条偏亮的倒伏带
   float fl=smoothstep(0.85,1.45,L);
@@ -263,7 +280,8 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
 layout(location=2) in vec4 aCol;
 layout(location=3) in vec4 aInst;
-out vec3 vWP; out vec3 vN; out vec3 vC;
+uniform float uPuff;
+out vec3 vWP; out vec3 vN; out vec3 vC; out float vPuff;
 const vec3 PAL[5]=vec3[5](vec3(0.62,0.6,0.55),vec3(0.75,0.42,0.03),vec3(0.7,0.2,0.34),vec3(0.36,0.27,0.7),vec3(0.75,0.24,0.04));
 void main(){
   vec2 pos=aInst.xy; float sc=aInst.w;
@@ -273,7 +291,8 @@ void main(){
   float phi=min(L,1.4)*0.95, phm=phi*0.7;
   vec3 dT=vec3(bd.x*sin(phi),cos(phi),bd.y*sin(phi));
   vec3 dM=vec3(bd.x*sin(phm),cos(phm),bd.y*sin(phm));
-  float h=(0.4+0.2*fract(aInst.z*13.1))*sc*max(1.0-cut*0.85,0.12);
+  float blown=uPuff>0.5?aInst.z:0.0;
+  float h=(0.4+0.2*fract(aInst.z*13.1+aInst.x))*sc*max(1.0-cut*0.85,0.12);
   vec3 P0=vec3(pos.x,w.r-0.02,pos.y), P1=P0+dM*h*0.55, P2=P1+dT*h*0.5;
   vec3 P; vec3 N;
   if(aCol.a<0.5){
@@ -287,24 +306,28 @@ void main(){
     vec3 up=normalize(P2-P1);
     vec3 ax=normalize(cross(up,vec3(0.0,0.0,1.0)+up.zxy*0.1)); vec3 az=cross(ax,up);
     float hide=1.0-step(0.3,cut);
-    vec3 lp=aPos*sc*0.062*hide;
+    vec3 lp=aPos*sc*0.062*hide*(uPuff>0.5?mix(1.0,0.28,blown):1.0);
     P=P2+ax*lp.x+up*lp.y+az*lp.z;
     N=normalize(ax*aNor.x+up*aNor.y+az*aNor.z);
     int hi=int(aInst.z*4.999);
     vC=aCol.r>0.5?PAL[hi]:vec3(0.6,0.38,0.03);
+    if(uPuff>0.5) vC=mix(vec3(0.5,0.5,0.47),vec3(0.3,0.27,0.12),blown);
   }
-  vWP=P; vN=N;
+  vWP=P; vN=N; vPuff=uPuff*(1.0-blown)*aCol.a;
   gl_Position=uVP*vec4(P,1.0);
 }
 `;
 SH.flowerFS = `
-in vec3 vWP; in vec3 vN; in vec3 vC;
+in vec3 vWP; in vec3 vN; in vec3 vC; in float vPuff;
 out vec4 o;
 void main(){
   vec3 N=normalize(vN); vec3 V=normalize(uCamPos-vWP); if(dot(N,V)<0.0) N=-N;
   float sh=shadowAt(vWP,0.003);
   float ndl=clamp(dot(N,uSunDir)*0.6+0.4,0.0,1.0);
   vec3 col=vC*(uSunCol*ndl*sh+hemi(N));
+  // 绒球透光：逆光时边缘发亮
+  float rim=pow(1.0-abs(dot(N,V)),2.0);
+  col+=vPuff*(uSunCol*sh*(0.05+0.2*pow(clamp(dot(-V,uSunDir)*0.5+0.5,0.0,1.0),3.0))*rim+uSkyCol*0.08*rim);
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
 }
 `;
@@ -313,13 +336,15 @@ void main(){
 SH.reedVS = `
 layout(location=0) in vec4 aA;   // 部件(0/1 茎, 2 叶), t, 侧, 叶序
 layout(location=3) in vec4 aI;   // x z 高 种子
+uniform int uKind;               // 0 芦苇, 1 狗尾巴草
 out vec3 vWP; out vec3 vN; out vec4 vInfo;
 void main(){
+  bool fox=uKind==1;
   vec2 pos=aI.xy; float H=aI.z, sd=aI.w;
   vec4 w=worldAt(pos);
   float cut, gust; vec2 b=bendAt(pos,w.r,sd,cut,gust);
   b+=uWind.xy*uWind.z*0.24*sin(uTime*1.2+sd*TAU+dot(pos,uWind.xy)*0.35);
-  b*=1.3;
+  b*=fox?1.1:1.3;
   float la=sd*TAU*3.7; b+=vec2(cos(la),sin(la))*(0.05+0.12*fract(sd*17.0));
   float L=length(b); vec2 bd=b/max(L,1e-4);
   float phi=min(L,1.5)*0.9;
@@ -336,10 +361,11 @@ void main(){
     vec3 R=vec3(cos(sd*31.0),0.0,sin(sd*31.0));
     vec3 Sa=normalize(cross(T,R)); vec3 Sb=normalize(cross(T,Sa));
     vec3 S=part==0?Sa:Sb;
-    float pk=smoothstep(0.76,0.8,t)*(1.0-step(0.3,cut));
-    float pw=pk*0.038*pow(max(sin(3.14159*(t-0.76)/0.24),0.0),0.6);
-    // 穗头低垂：朝弯折方向点头
-    float nod=pow(max(t-0.74,0.0)/0.26,2.0)*h*(0.07+0.06*fract(sd*7.3)+min(L,1.5)*0.05);
+    float p0=fox?0.7:0.76, pl=1.0-p0;
+    float pk=smoothstep(p0,p0+0.04,t)*(1.0-step(0.3,cut));
+    float pw=pk*(fox?0.03:0.038)*pow(max(sin(3.14159*(t-p0)/pl),0.0),fox?0.35:0.6);
+    // 穗头低垂：朝弯折方向点头（狗尾巴草垂得更厉害）
+    float nod=pow(max(t-p0+0.02,0.0)/pl,2.0)*h*((fox?0.42:0.07)+0.06*fract(sd*7.3)+min(L,1.5)*0.05);
     P+=vec3(bd.x,0.0,bd.y)*nod-vec3(0.0,nod*0.45,0.0);
     P+=S*side*(0.012*(1.0-t*0.45)+pw);
     N=normalize(cross(S,T)+S*side*0.7);
@@ -348,7 +374,7 @@ void main(){
     float k=aA.w, t0=0.06+0.1*k, it=1.0-t0;
     vec3 A0=it*it*P0+2.0*it*t0*P1+t0*t0*P2;
     float a=sd*TAU*2.0+k*2.3; vec3 o=vec3(cos(a),0.0,sin(a));
-    float LL=h*(0.32+0.08*k), s=t;
+    float LL=h*(fox?0.24+0.05*k:0.32+0.08*k), s=t;
     vec3 wb=vec3(bd.x,0.0,bd.y)*min(L,1.5);
     P=A0+o*LL*s*0.5+vec3(0.0,LL*(s*0.95-s*s*0.7),0.0)+wb*LL*0.45*s*s;
     vec3 T=normalize(o*0.5+vec3(0.0,0.95-1.4*s,0.0)+wb*0.9*s);
@@ -362,6 +388,7 @@ void main(){
 `;
 SH.reedFS = `
 in vec3 vWP; in vec3 vN; in vec4 vInfo;
+uniform int uKind;
 out vec4 o;
 void main(){
   vec3 N=normalize(vN); vec3 V=normalize(uCamPos-vWP); if(dot(N,V)<0.0) N=-N;
@@ -369,6 +396,10 @@ void main(){
   vec3 stem=vInfo.w>1.5?mix(vec3(0.04,0.075,0.02),vec3(0.17,0.21,0.06),t):mix(vec3(0.07,0.085,0.025),vec3(0.3,0.26,0.11),t);
   float fluff=texture(uNoise,vWP.xz*4.0+vWP.y*6.0).g;
   vec3 plC=mix(vec3(0.15,0.085,0.07),vec3(0.36,0.27,0.18),smoothstep(0.78,1.0,t)*0.7+fluff*0.3);
+  if(uKind==1){
+    stem=vInfo.w>1.5?mix(vec3(0.04,0.1,0.02),vec3(0.12,0.24,0.04),t):mix(vec3(0.05,0.11,0.022),vec3(0.14,0.25,0.045),t);
+    plC=mix(vec3(0.26,0.33,0.08),vec3(0.52,0.52,0.2),fluff*0.5+smoothstep(0.75,1.0,t)*0.5);
+  }
   vec3 alb=mix(stem,plC,pl);
   float sh=shadowAt(vWP,0.004);
   float ndl=clamp(dot(N,uSunDir)*0.6+0.4,0.0,1.0);
@@ -638,6 +669,11 @@ void main(){
     col=mix(col,vec3(0.04),body); a=max(a,body);
   }
   else if(ty==4){ a=smoothstep(1.0,0.0,abs(q.x))*smoothstep(1.0,0.5,abs(q.y))*0.55; lit=0.0; }
+  else if(ty==6){
+    float r=length(q), an=atan(q.y,q.x);
+    float hair=smoothstep(0.5,1.0,0.5+0.5*cos(an*9.0))*smoothstep(1.0,0.35,r)*smoothstep(0.05,0.3,r);
+    a=max(smoothstep(0.22,0.1,r),hair*0.55+smoothstep(1.0,0.0,r)*0.18);
+  }
   else { a=exp(-dot(q,q)*3.5); lit=0.0; }
   a*=vC.a;
   if(a<0.01) discard;
@@ -648,13 +684,14 @@ void main(){
 
 // ---------- 剑气弧光 ----------
 SH.arcVS = `
-layout(location=0) in vec2 aUV;
-uniform vec4 uArc; uniform vec4 uArc2;
+layout(location=0) in vec2 aUV;  // x: 0 尾 → 1 刀身；y: 0 内沿 → 1 剑尖
+uniform vec4 uArc;   // 圆心 xyz, 每弧度升降
+uniform vec4 uArc2;  // 尾角, 头角, 内半径, 外半径
 out vec2 vUV;
 void main(){
   float a=mix(uArc2.x,uArc2.y,aUV.x);
   float r=mix(uArc2.z,uArc2.w,aUV.y);
-  vec3 wp=uArc.xyz+vec3(cos(a)*r,(aUV.y-0.5)*0.06+aUV.x*0.04,sin(a)*r);
+  vec3 wp=uArc.xyz+vec3(-cos(a)*r,(a-uArc2.y)*uArc.w+(aUV.y-0.5)*0.05,sin(a)*r);
   vUV=aUV; gl_Position=uVP*vec4(wp,1.0);
 }
 `;
@@ -662,11 +699,16 @@ SH.arcFS = `
 in vec2 vUV; uniform float uAlpha;
 out vec4 o;
 void main(){
-  float head=pow(1.0-vUV.x,2.2);
-  float edge=mix(0.62,0.93,1.0-vUV.x);
-  float rad=smoothstep(edge-0.3,edge,vUV.y)*smoothstep(1.0,edge,vUV.y);
-  float a=head*rad*uAlpha;
-  o=vec4(vec3(0.75,1.05,1.3)*a,0.0);
+  float x=vUV.x, y=vUV.y;
+  // 新月：越往尾部，内沿越往外收
+  float inner=mix(0.96,0.32,pow(x,0.7));
+  float body=smoothstep(inner,1.0,y)*smoothstep(1.0,0.94,y);
+  float core=exp(-pow((1.0-y)*12.0,2.0))*smoothstep(0.0,0.5,x);
+  float fade=pow(x,1.3);
+  float streak=0.75+0.25*sin(y*52.0+x*4.0);
+  float a=(body*body*0.5*streak+core*1.15)*fade*uAlpha;
+  vec3 c=mix(vec3(0.3,0.62,1.2),vec3(1.2,1.28,1.35),core);
+  o=vec4(c*a,0.0);
 }
 `;
 

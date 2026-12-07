@@ -142,7 +142,7 @@
       const o = { pos: [], nor: [], col: [], idx: [] };
       [0, 0.35, 0.7, 1].forEach((t) => { for (const s of [-1, 1]) { o.pos.push(s, t, 0); o.nor.push(0, 0, 1); o.col.push(0, 0, 0, 0); } });
       for (let i = 0; i < 3; i++) { const a = i * 2; o.idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-      const pet = geoSphere(5, 8);
+      const pet = geoSphere(4, 6);
       for (let k = 0; k < 5; k++) { const m = M4.create(); M4.rotY(m, (k / 5) * TAU); M4.translate(m, 0, 0.05, 0.55); M4.rotX(m, -0.3); M4.scale(m, 0.42, 0.12, 0.6); pushGeo(o, pet, m, () => [1, 0, 0, 1]); }
       const mc = M4.create(); M4.translate(mc, 0, 0.1, 0); M4.scale(mc, 0.28, 0.2, 0.28); pushGeo(o, pet, mc, () => [0, 0, 0, 1]);
       return { pos: new Float32Array(o.pos), nor: new Float32Array(o.nor), col: new Float32Array(o.col), idx: new Uint16Array(o.idx) };
@@ -150,6 +150,18 @@
     const flowerInst = new Float32Array(W.flowers.length * 4);
     const FR = rng(77);
     W.flowers.forEach((f, i) => { flowerInst.set([f.x, f.z, (f.hue + 0.1 + FR() * 0.8) / 5, f.s], i * 4); });
+    // 蒲公英：同一套花的弯折，花头换成绒球（实例 z = 吹散程度）
+    const dandGeo = (() => {
+      const o = { pos: [], nor: [], col: [], idx: [] };
+      [0, 0.35, 0.7, 1].forEach((t) => { for (const s of [-1, 1]) { o.pos.push(s, t, 0); o.nor.push(0, 0, 1); o.col.push(0, 0, 0, 0); } });
+      for (let i = 0; i < 3; i++) { const a = i * 2; o.idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      const m = M4.create(); M4.translate(m, 0, 1.1, 0); M4.scale(m, 1.35, 1.35, 1.35); pushGeo(o, geoSphere(7, 12), m, () => [1, 0, 0, 1]);
+      return { pos: new Float32Array(o.pos), nor: new Float32Array(o.nor), col: new Float32Array(o.col), idx: new Uint16Array(o.idx) };
+    })();
+    const dandInst = new Float32Array(W.dandelions.length * 4);
+    const dandBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, dandBuf); gl.bufferData(gl.ARRAY_BUFFER, dandInst, gl.DYNAMIC_DRAW);
+    let dandDirty = true;
+    const dandM = GLU.vao([{ loc: 0, size: 3, data: dandGeo.pos }, { loc: 1, size: 3, data: dandGeo.nor }, { loc: 2, size: 4, data: dandGeo.col }, { loc: 3, size: 4, buf: dandBuf, divisor: 1 }], dandGeo.idx);
     const flowerM = GLU.vao([{ loc: 0, size: 3, data: flowerGeo.pos }, { loc: 1, size: 3, data: flowerGeo.nor }, { loc: 2, size: 4, data: flowerGeo.col }, { loc: 3, size: 4, data: flowerInst, divisor: 1 }], flowerGeo.idx);
 
     // 睡莲叶 + 荷花（共用实例缓冲）
@@ -197,6 +209,8 @@
     const reedN = W.reeds.length / 4;
     const reedM = GLU.vao([{ loc: 0, size: 4, data: reedGeo.a }, { loc: 3, size: 4, data: W.reeds, divisor: 1 }], reedGeo.idx);
     const drawReeds = () => { gl.bindVertexArray(reedM.vao); gl.drawElementsInstanced(gl.TRIANGLES, reedM.count, reedM.type, 0, reedN); };
+    const foxN = W.foxtails.length / 4;
+    const foxM = GLU.vao([{ loc: 0, size: 4, data: reedGeo.a }, { loc: 3, size: 4, data: W.foxtails, divisor: 1 }], reedGeo.idx);
 
     // 水面四边形
     const waterM = GLU.vao([{ loc: 0, size: 2, data: new Float32Array([SIM.ox, SIM.oz, SIM.ox + SIM.size, SIM.oz, SIM.ox, SIM.oz + SIM.size, SIM.ox + SIM.size, SIM.oz + SIM.size]) }]);
@@ -214,9 +228,14 @@
 
     // ---------- 状态 ----------
     const F = { vp: M4.create(), view: M4.create(), proj: M4.create(), inv: M4.create(), camPos: [0, 0, 0], time: 0, sunDir: [0, 1, 0], sunCol: [3, 3, 3], skyCol: [0.4, 0.5, 0.7], gndCol: [0.1, 0.1, 0.05], fogCol: [0.6, 0.7, 0.8], rain: 0, wind: [0.94, 0.34, 0.8], player: [0, 0, 0, 0.55], lightVP: M4.create(), lv: M4.create(), lp: M4.create(), shadowTexel: 1 / 2048, camR: [1, 0, 0], camU: [0, 1, 0] };
-    const SLASH = 0.42;
+    // 三段连招：横斩 → 回斩 → 旋风斩。剑的角度相对朝向：0 在右侧，π/2 在正前，π 在左侧
+    const MOVES = [null,
+      { dur: 0.5, wind: 0.11, a0: -0.3, a1: 3.4, pull: 0.45, rise: -0.05, lunge: 2.2, tw: 0.6, shake: 0.07 },
+      { dur: 0.5, wind: 0.1, a0: 3.3, a1: -0.35, pull: 0.42, rise: 0.06, lunge: 1.8, tw: 0.6, shake: 0.07 },
+      { dur: 0.74, wind: 0.15, a0: 0.6, a1: 0.6 + TAU, pull: 0.55, rise: 0, lunge: 0.8, tw: 1, shake: 0.16, spin: true },
+    ];
     const P = { x: W.spawn.x, z: W.spawn.z, y: W.heightAt(W.spawn.x, W.spawn.z), vx: 0, vz: 0, face: -2.2, spin: 0, mode: 0, swim: 0, phase: 0, step: 0, speed: 0, walkAmt: 0,
-      slashT: 9, slashCD: 0, slideT: 0, slideCD: 0, pitch: 0, roll: 0, bob: 0, headYaw: 0, headPitch: 0, blink: 1, blinkT: 2, lookT: 3, look: 0,
+      slashT: 9, slashDur: 0, combo: 0, slashQ: 0, so: 0, spinFrom: 0, hop: 0, struck: false, landed: false, slideT: 0, slideCD: 0, pitch: 0, roll: 0, bob: 0, headYaw: 0, headPitch: 0, blink: 1, blinkT: 2, lookT: 3, look: 0,
       flipL: 0.2, flipR: 0.2, swingL: 0, swingR: 0, wet: 0, lastA: 0, hatTilt: 0, wasSwim: 0, wadeT: 0, bobT: 0 };
     const cam = { yaw: -2.2, yawT: -2.2, pitch: 0.84, dist: 19, distT: 19, x: P.x, y: P.y, z: P.z, shake: 0, fy: 0.5 };
     const keys = {}, act = { slash: false, slide: false }, joy = { x: 0, y: 0 };
@@ -253,31 +272,58 @@
     const FLOWER_RGB = [[0.95, 0.94, 0.9], [1, 0.82, 0.2], [0.98, 0.55, 0.7], [0.72, 0.62, 1], [1, 0.6, 0.25]];
 
     // ---------- 动作 ----------
-    function swordAngle() { return P.face + P.spin; }
-    function startSlash() {
-      P.slashT = 0; P.slashCD = SLASH + 0.12; P.lastA = swordAngle(); cam.shake = 0.12;
+    const slashing = () => P.slashT < P.slashDur;
+    function swordAngle() { return P.face + P.so; }
+    function moveAngle(m, t) {
+      const dir = Math.sign(m.a1 - m.a0), s0 = m.a0 - dir * m.pull;
+      if (t < m.wind) return m.a0 - dir * m.pull * Math.sin((t / m.wind) * Math.PI / 2);   // 蓄力：先往反方向拉
+      const k = Math.min((t - m.wind) / (m.dur - m.wind), 1);
+      return s0 + (m.a1 - s0) * (1 - Math.pow(1 - k, 4));                                  // 出剑极快，收势渐缓
+    }
+    function startSlash(combo, wx, wz, mag) {
+      const body = P.face + P.spin;
+      if (mag > 0.2) P.face = Math.atan2(wx, wz);
+      P.combo = combo; const m = MOVES[combo];
+      P.slashT = 0; P.slashDur = m.dur; P.struck = false; P.landed = false;
+      P.spinFrom = wrapAngle(body - P.face);
+      P.so = moveAngle(m, 0); P.lastA = swordAngle();
       if (P.mode === 1) { P.mode = 0; }
+    }
+    function strike(m) {
+      // 出剑瞬间：前冲、震屏、剑风
+      P.vx += Math.sin(P.face) * m.lunge; P.vz += Math.cos(P.face) * m.lunge; cam.shake = Math.max(cam.shake, m.shake);
+      if (!m.spin) stamp(P.x + Math.sin(P.face) * 0.9, P.z + Math.cos(P.face) * 0.9, 2.4, 3, 0, 0, 8, 0);
       for (const l of W.lilies) { const dx = l.x - P.x, dz = l.z - P.z, d = Math.hypot(dx, dz); if (d < 2.4 && d > 0.01) { l.vx += (dx / d) * 1.6; l.vz += (dz / d) * 1.6; l.vr += rnd(-2, 2); } }
       for (const f of W.flies) if (Math.hypot(f.x - P.x, f.z - P.z) < 5) f.flee = 3;
     }
+    function blowDandelion(d, ax, az) {
+      if (d.blown > 0.5) return;
+      d.blown = 1; d.t = T; dandDirty = true;
+      const top = W.heightAt(d.x, d.z) + 0.55 * d.s;
+      for (let i = 0; i < 16; i++) emit({ x: d.x + rnd(-0.06, 0.06), y: top + rnd(-0.04, 0.06), z: d.z + rnd(-0.06, 0.06), vx: ax * rnd(0.4, 1.2) + rnd(-0.5, 0.5), vy: rnd(0.3, 1.1), vz: az * rnd(0.4, 1.2) + rnd(-0.5, 0.5), life: rnd(5, 9), size: rnd(0.045, 0.065), r: 0.95, g: 0.95, b: 0.9, a: 0.9, type: 6, grav: -0.04, drag: 1.4, rot: rnd(0, TAU), vr: rnd(-2, 2) });
+    }
+    // 角度 fa 是否落在这一帧剑扫过的区间里
+    const inSweep = (fa, a0, a1, pad) => { const span = a1 - a0; if (Math.abs(span) >= TAU) return true; const rel = wrapAngle(fa - a0) * Math.sign(span || 1); const r2 = rel < -pad ? rel + TAU : rel; return r2 >= -pad && r2 <= Math.abs(span) + pad; };
     function startSlide(wx, wz, mag) {
       let dx = wx, dz = wz;
       if (mag < 0.1) { dx = Math.sin(P.face); dz = Math.cos(P.face); }
       const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-      const sp = Math.max(Math.hypot(P.vx, P.vz) * 1.25, 6.8);
+      const sp = Math.max(Math.hypot(P.vx, P.vz) * 1.25, 5.6);
       P.vx = dx * sp; P.vz = dz * sp; P.mode = 1; P.slideT = 0; P.slideCD = 0.7; P.face = Math.atan2(dx, dz);
       if (P.swim < 0.3) { clippings(P.x, P.z, 6, -dx * 0.3, -dz * 0.3); stamp(P.x, P.z, 1.8, 3, 0, 0, 6, 0); }
     }
     function sweepSword() {
       // 剑扫过的弧：割草、溅水、惊花
       const a1 = swordAngle(); let a0 = P.lastA; P.lastA = a1;
-      const k = P.slashT / SLASH;
-      if (k < 0.06 || k > 0.92) return;
-      const steps = Math.min(4, Math.ceil(Math.abs(a1 - a0) / 0.32));
+      const m = MOVES[P.combo];
+      if (P.slashT < m.wind || P.slashT > m.wind + (m.dur - m.wind) * 0.55) return;
+      const steps = Math.min(4, Math.ceil(Math.abs(a1 - a0) / 0.45));
+      const sg = Math.sign(a1 - a0) || 1;
       for (let s = 1; s <= steps; s++) {
         const a = lerp(a0, a1, s / steps), dx = -Math.cos(a), dz = Math.sin(a);
-        const tx = -dz, tz = dx;
-        for (const r of [0.75, 1.3]) {
+        const tx = dz * sg, tz = -dx * sg;
+        if (s === steps || s % 2 === 0) stamp(P.x + dx * 1.1, P.z + dz * 1.1, 1.3, 3, 0, 0, 5, 0);
+        for (const r of [0.85, 1.35]) {
           const x = P.x + dx * r, z = P.z + dz * r, g = W.heightAt(x, z);
           if (g < WL - 0.02) { drop(x, z, 0.18, -0.05); if (Math.random() < 0.6) splash(x, z, 3, 0.6); continue; }
           stamp(x, z, r < 1 ? 0.45 : 0.5, 1, 0, 0, 1, 1);
@@ -288,13 +334,19 @@
       for (const f of W.flowers) {
         if (T - f.cutT < 20) continue;
         const dx = f.x - P.x, dz = f.z - P.z, d = Math.hypot(dx, dz);
-        if (d < 0.35 || d > 1.75) continue;
+        if (d < 0.35 || d > 1.8) continue;
         const fa = Math.atan2(dz, -dx);
-        if (Math.abs(wrapAngle(fa - a1)) < 0.45) {
+        if (inSweep(fa, a0, a1, 0.25)) {
           f.cutT = T;
           const c = FLOWER_RGB[f.hue];
           for (let i = 0; i < 6; i++) emit({ x: f.x, y: W.heightAt(f.x, f.z) + 0.45, z: f.z, vx: rnd(-1.2, 1.2) + dx, vy: rnd(1.5, 3), vz: rnd(-1.2, 1.2) + dz, life: rnd(3, 6), size: rnd(0.035, 0.05), r: c[0], g: c[1], b: c[2], type: 2, st: 1, grav: 1.2, drag: 2.2, rot: rnd(0, TAU), vr: rnd(-6, 6) });
         }
+      }
+      for (const d of W.dandelions) {
+        if (d.blown > 0.5) continue;
+        const dx = d.x - P.x, dz = d.z - P.z, dd = Math.hypot(dx, dz);
+        if (dd > 2.2) continue;
+        if (dd < 0.5 || inSweep(Math.atan2(dz, -dx), a0, a1, 0.35)) blowDandelion(d, (dx / (dd || 1)) * 1.5, (dz / (dd || 1)) * 1.5);
       }
     }
     function onStep(foot) {
@@ -325,9 +377,17 @@
       const depth = WL - ground;
       P.swim = damp(P.swim, smoothstep(0.3, 0.52, depth), 5, dt);
       const running = keys.ShiftLeft || keys.ShiftRight || joy.run;
-      P.slashCD -= dt; P.slideCD -= dt;
-      if (act.slash && P.slashCD <= 0) startSlash();
-      if (act.slide && P.mode === 0 && P.slideCD <= 0 && P.slashT > SLASH) startSlide(wx, wz, mag);
+      P.slideCD -= dt;
+      // 挥剑按键缓冲 0.3 秒；上一招出完剑后再按接下一招，三招一轮
+      if (act.slash) P.slashQ = 0.3;
+      P.slashQ -= dt;
+      if (P.slashQ > 0 && P.swim < 0.6) {
+        const m = MOVES[P.combo], busy = slashing();
+        const canChain = P.combo > 0 && P.combo < 3 && P.slashT > m.wind + (m.dur - m.wind) * 0.3 && P.slashT < m.dur + 0.35;
+        if (canChain) { startSlash(P.combo + 1, wx, wz, mag); P.slashQ = 0; }
+        else if (!busy && !(P.combo === 3 && P.slashT < m.dur + 0.15)) { startSlash(1, wx, wz, mag); P.slashQ = 0; }
+      }
+      if (act.slide && P.mode === 0 && P.slideCD <= 0 && !slashing()) startSlide(wx, wz, mag);
 
       if (P.mode === 1) {
         P.slideT += dt;
@@ -337,10 +397,10 @@
         P.vx = Math.sin(a) * nsp; P.vz = Math.cos(a) * nsp;
         if (nsp < 1.4 || P.slideT > 2.6) P.mode = 0;
       } else {
-        const maxS = P.swim > 0.5 ? 3.4 : running ? 5.4 : 3.0;
+        const maxS = P.swim > 0.5 ? 2.4 : running ? 3.9 : 2.1;
         const acc = P.swim > 0.5 ? 3 : 11;
         P.vx = damp(P.vx, wx * maxS, acc, dt); P.vz = damp(P.vz, wz * maxS, acc, dt);
-        if (P.slashT < SLASH) { P.vx = damp(P.vx, 0, 5, dt); P.vz = damp(P.vz, 0, 5, dt); }
+        if (slashing()) { P.vx = damp(P.vx, 0, 6, dt); P.vz = damp(P.vz, 0, 6, dt); }
       }
       let nx = P.x + P.vx * dt, nz = P.z + P.vz * dt;
       for (const c of W.colliders) {
@@ -351,25 +411,36 @@
       nx = clamp(nx, -43, 43); nz = clamp(nz, -43, 43);
       P.speed = Math.hypot(nx - P.x, nz - P.z) / Math.max(dt, 1e-4);
       P.x = nx; P.z = nz;
-      if (P.speed > 0.3 && P.slashT >= SLASH) P.face = dampAngle(P.face, Math.atan2(P.vx, P.vz), P.mode === 1 ? 7 : 12, dt);
+      if (P.speed > 0.3 && !slashing()) P.face = dampAngle(P.face, Math.atan2(P.vx, P.vz), P.mode === 1 ? 7 : 12, dt);
       const g2 = W.heightAt(P.x, P.z);
       P.bobT += dt;
       const floatY = WL - 0.46 + Math.sin(P.bobT * 2.3) * 0.025;
       P.y = damp(P.y, Math.max(g2, lerp(g2, floatY, P.swim)), 14, dt);
 
-      // 挥剑
-      if (P.slashT < SLASH) {
+      // 挥剑：剑角按招式曲线走，身体跟着拧，旋风斩整个转一圈并小跳
+      if (slashing()) {
+        const m = MOVES[P.combo];
         P.slashT += dt;
-        const k = Math.min(P.slashT / SLASH, 1);
-        P.spin = (1 - Math.pow(1 - k, 2.6)) * TAU;
-        if (P.slashT - dt < 0.1 && P.slashT >= 0.1) stamp(P.x, P.z, 3.2, 3, 0, 0, 11, 0);
+        const t = Math.min(P.slashT, m.dur);
+        P.so = moveAngle(m, t);
+        if (!P.struck && P.slashT >= m.wind) { P.struck = true; strike(m); }
+        const tw = m.spin ? P.so - m.a0 : clamp((P.so - Math.PI / 2) * m.tw, -1.05, 1.05);
+        P.spin = lerp(P.spinFrom, tw, smoothstep(0, 0.07, t));
+        P.hop = m.spin ? Math.max(0, Math.sin(clamp((t - m.wind) / ((m.dur - m.wind) * 0.55), 0, 1) * Math.PI)) * 0.32 : 0;
+        if (m.spin && !P.landed && t > m.wind + (m.dur - m.wind) * 0.55) {
+          P.landed = true; cam.shake = 0.14; stamp(P.x, P.z, 3.4, 3, 0, 0, 12, 0);
+          for (const d of W.dandelions) { const dx = d.x - P.x, dz = d.z - P.z, dd = Math.hypot(dx, dz); if (dd < 3) blowDandelion(d, dx / (dd || 1) * 2, dz / (dd || 1) * 2); }
+          if (P.swim < 0.3) for (let i = 0; i < 10; i++) { const a = rnd(0, TAU); emit({ x: P.x + Math.cos(a) * 0.4, y: P.y + 0.05, z: P.z + Math.sin(a) * 0.4, vx: Math.cos(a) * rnd(1, 2), vy: rnd(0.3, 0.8), vz: Math.sin(a) * rnd(1, 2), life: 0.8, size: rnd(0.1, 0.16), r: 0.62, g: 0.55, b: 0.4, a: 0.3, type: 5, grav: 0.2, drag: 3 }); }
+        }
         sweepSword();
-        if (P.slashT >= SLASH) P.spin = 0;
+        if (!slashing()) { P.spin = wrapAngle(P.spin); P.hop = 0; }
+      } else {
+        P.spin = damp(P.spin, 0, 9, dt);
       }
 
       // 步伐与姿态
-      P.walkAmt = damp(P.walkAmt, P.mode === 0 ? clamp(P.speed / 3, 0, 1.5) : 0, 8, dt);
-      P.phase += P.speed * dt * (P.swim > 0.5 ? 2.4 : 5.4) + (P.swim > 0.5 ? dt * 2 : 0);
+      P.walkAmt = damp(P.walkAmt, P.mode === 0 ? clamp(P.speed / 2.1, 0, 1.5) : 0, 8, dt);
+      P.phase += P.speed * dt * (P.swim > 0.5 ? 2.6 : 6.2) + (P.swim > 0.5 ? dt * 2 : 0);
       const st = Math.floor(P.phase / Math.PI);
       if (st !== P.step) { P.step = st; onStep(st & 1); }
       const sn = Math.sin(P.phase), wa = Math.min(P.walkAmt, 1);
@@ -384,14 +455,19 @@
       if (swimP) { fo = 0.9 + Math.sin(P.phase * 1.6) * 0.35; sw = Math.cos(P.phase * 1.6) * 0.6; }
       if (P.mode === 1) { fo = 0.3; sw = -0.9; }
       let foR = fo, swR = sw;
-      if (P.slashT < SLASH) { foR = 1.5; swR = 0; fo = 0.7; }
+      if (slashing()) { fo = 1.0; sw = -0.5; }
       P.flipL = damp(P.flipL, fo, 14, dt); P.flipR = damp(P.flipR, foR, 18, dt);
       P.swingL = damp(P.swingL, -sw, 14, dt); P.swingR = damp(P.swingR, swR, 14, dt);
       P.wet = P.swim > 0.4 ? 1 : Math.max(0, P.wet - dt * 0.08);
       // 眨眼与东张西望
       P.blinkT -= dt; if (P.blinkT < 0) { P.blinkT = rnd(2, 5); } P.blink = P.blinkT < 0.12 ? 0.12 : 1;
       P.lookT -= dt; if (P.lookT < 0) { P.lookT = rnd(2, 5); P.look = P.speed < 0.3 ? rnd(-0.6, 0.6) : 0; }
-      P.headYaw = damp(P.headYaw, P.speed < 0.3 ? P.look : 0, 4, dt);
+      P.headYaw = damp(P.headYaw, P.speed < 0.3 && !slashing() ? P.look : 0, 4, dt);
+      // 走过或滑过蒲公英，绒球被带散
+      if (P.speed > 0.6 || P.mode === 1) {
+        const rr = P.mode === 1 ? 0.9 : 0.5;
+        for (const d of W.dandelions) if (d.blown < 0.5 && Math.abs(d.x - P.x) < rr && Math.abs(d.z - P.z) < rr && Math.hypot(d.x - P.x, d.z - P.z) < rr) blowDandelion(d, P.vx * 0.3, P.vz * 0.3);
+      }
 
       // 草地留痕、水中尾迹
       const spd = Math.hypot(P.vx, P.vz);
@@ -540,6 +616,7 @@
         if (p.rest === 1) continue;
         p.vy -= p.grav * dt;
         const k = Math.exp(-p.drag * dt); p.vx *= k; p.vy *= k; p.vz *= k;
+        if (p.type === 6) { p.vy += Math.sin(T * 1.7 + p.seed) * 0.35 * dt; p.vx += F.wind[0] * F.wind[2] * 0.9 * dt; p.vz += F.wind[1] * F.wind[2] * 0.9 * dt; }
         if (p.type === 2 || p.type === 1) { p.vx += (Math.sin(T * 2.3 + p.seed) * 0.9 + F.wind[0] * F.wind[2] * 0.6) * dt; p.vz += (Math.cos(T * 1.9 + p.seed) * 0.9 + F.wind[1] * F.wind[2] * 0.6) * dt; }
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rot += p.vr * dt;
         const g = W.heightAt(p.x, p.z);
@@ -580,7 +657,8 @@
       mesh.draw();
     }
     function drawPenguin(u) {
-      const R0 = M4.create(); M4.translate(R0, P.x, P.y, P.z); M4.rotY(R0, P.face + P.spin);
+      const R0 = M4.create(); M4.translate(R0, P.x, P.y + P.hop, P.z); M4.rotY(R0, P.face + P.spin);
+      const sl = slashing();
       const B = M4.clone(R0); M4.translate(B, 0, P.bob + 0.45, 0); M4.rotX(B, P.pitch); M4.rotZ(B, P.roll); M4.translate(B, 0, -0.45, 0);
       const wet = P.wet, gloss = [0.55, 0, 0, wet];
       part(u, SPH, B, 0, 0.52, 0, 0.44, 0.5, 0.42, C.dark, gloss);
@@ -607,6 +685,7 @@
       part(u, SPH, Ht, 0, 0.27, 0, 0.045, 0.036, 0.045, C.wood, [0.4, 0, 0, 0]);
       // 鳍（右鳍握剑）
       for (const s of [-1, 1]) {
+        if (s < 0 && sl) continue;   // 挥剑时右鳍伸出去握剑，在下面跟剑一起画
         const out = s < 0 ? P.flipR : P.flipL, sw = s < 0 ? P.swingR : P.swingL;
         part(u, SPH, B, s * 0.36, 0.8, 0, 0.085, 0.27, 0.16, C.dark, gloss, (m) => { M4.rotZ(m, s * out); M4.rotX(m, sw); M4.translate(m, 0, -0.24, 0); });
       }
@@ -617,11 +696,17 @@
         part(u, SPH, B, s * 0.16, 0.035 + lift, 0.13 + fwd, 0.11, 0.045, 0.16, C.orange, [0.3, 0, 0.03, 0], (m) => M4.rotX(m, -lift * 2.5));
       }
       // 剑：挥砍时在右鳍，平时背在身后
-      if (P.slashT < SLASH) {
-        const Sw = M4.clone(B); M4.translate(Sw, -0.55, 0.6, 0.08); M4.rotZ(Sw, Math.PI / 2); M4.rotY(Sw, Math.PI / 2);
+      if (sl) {
+        // 剑与持剑的鳍：绕身体扫一圈，剑身水平、刃口朝前
+        const m = MOVES[P.combo], Sa = M4.create();
+        M4.translate(Sa, P.x, P.y + P.hop + P.bob + 0.64 + swordRise(m, P.so), P.z); M4.rotY(Sa, swordAngle());
+        part(u, SPH, Sa, -0.36, 0.0, 0, 0.17, 0.085, 0.13, C.dark, gloss);
+        const Sw = M4.clone(Sa); M4.translate(Sw, -0.62, 0, 0); M4.rotZ(Sw, Math.PI / 2); M4.rotY(Sw, Math.PI / 2);
         part(u, CYL, Sw, 0, -0.2, 0, 0.026, 0.2, 0.026, C.hilt, [0.3, 0, 0, 0]);
         part(u, CYL, Sw, 0, -0.01, 0, 0.075, 0.025, 0.05, C.gold, [0.8, 0, 0, 0]);
         part(u, BLADE, Sw, 0, 0.015, 0, 0.06, 0.95, 0.014, C.steel, [0.9, 2, 0.12, 0]);
+        // 剑穗跟着甩
+        part(u, SPH, Sw, 0, -0.24, 0, 0.022, 0.1, 0.018, C.jade, [0.2, 0, 0.05, 0], (mm) => { M4.rotX(mm, Math.sign(m.a1 - m.a0) * 0.9); M4.translate(mm, 0, -0.09, 0); });
       } else {
         const Bk = M4.clone(B); M4.translate(Bk, 0.0, 0.64, -0.45); M4.rotX(Bk, 0.22); M4.rotZ(Bk, 0.75);
         part(u, CYL, Bk, 0, -0.42, 0, 0.038, 0.84, 0.028, C.sheath, [0.4, 0, 0, 0]);
@@ -667,14 +752,29 @@
       gl.uniform3fv(u.uCamR, F.camR); gl.uniform3fv(u.uCamU, F.camU);
       gl.bindVertexArray(partM.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
     }
+    function swordRise(m, o) { return clamp((o - (m.a0 + m.a1) / 2) * m.rise, -0.22, 0.22); }
     function drawArc() {
-      if (P.slashT >= SLASH) return;
-      const k = P.slashT / SLASH, a = swordAngle(), th = Math.atan2(Math.sin(a), -Math.cos(a));
+      // 刀光：剑尖刚扫过的一段新月，出剑最快时最长，收势时缩短淡去
+      if (!slashing()) return;
+      const m = MOVES[P.combo], t = Math.min(P.slashT, m.dur);
+      if (t < m.wind) return;
+      const lag = m.spin ? 0.11 : 0.075;
+      const head = P.face + moveAngle(m, t), tail = P.face + moveAngle(m, Math.max(m.wind, t - lag));
+      if (Math.abs(head - tail) < 0.05) return;
+      const k = (t - m.wind) / (m.dur - m.wind);
       const u = use(PG.arc);
-      gl.uniform4f(u.uArc, P.x, P.y + 0.6, P.z, 0);
-      gl.uniform4f(u.uArc2, th, th + 2.4 * (1 - k * 0.6), 0.45, 1.55);
-      gl.uniform1f(u.uAlpha, Math.sin(Math.min(k * 1.15, 1) * Math.PI) * 1.2);
+      gl.uniform4f(u.uArc, P.x, P.y + P.hop + P.bob + 0.64 + swordRise(m, head - P.face), P.z, m.rise);
+      gl.uniform4f(u.uArc2, tail, head, 0.62, 1.66);
+      gl.uniform1f(u.uAlpha, smoothstep(0, 0.04, k) * (1 - smoothstep(0.35, 0.75, k)) * 1.4);
       gl.bindVertexArray(arcM.vao); gl.drawElements(gl.TRIANGLES, arcM.count, arcM.type, 0);
+    }
+    function drawDandelions() {
+      for (const d of W.dandelions) if (d.blown > 0 && T - d.t > 40) { d.blown = Math.max(0, 1 - (T - d.t - 40) / 3); dandDirty = true; }
+      if (dandDirty) {
+        W.dandelions.forEach((d, i) => { dandInst[i * 4] = d.x; dandInst[i * 4 + 1] = d.z; dandInst[i * 4 + 2] = d.blown; dandInst[i * 4 + 3] = d.s; });
+        gl.bindBuffer(gl.ARRAY_BUFFER, dandBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dandInst); dandDirty = false;
+      }
+      gl.bindVertexArray(dandM.vao); gl.drawElementsInstanced(gl.TRIANGLES, dandM.count, dandM.type, 0, W.dandelions.length);
     }
     function blitScene() {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, SC.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, SC.fbo);
@@ -692,7 +792,7 @@
       use(PG.propsD, F.lightVP); propsM.draw();
       drawPenguin(use(PG.partD, F.lightVP));
       use(PG.lilyD, F.lightVP); drawLilies(true);
-      use(PG.reedD, F.lightVP); drawReeds();
+      gl.uniform1i(use(PG.reedD, F.lightVP).uKind, 0); drawReeds();
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.disable(gl.DEPTH_TEST);
       // 2 交互贴图（窗口跟着企鹅滚动）
@@ -735,8 +835,8 @@
       gl.clearColor(F.fogCol[0], F.fogCol[1], F.fogCol[2], 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       use(PG.terrain); terrainM.draw();
       drawGrass();
-      use(PG.reed); drawReeds();
-      use(PG.flower); gl.bindVertexArray(flowerM.vao); gl.drawElementsInstanced(gl.TRIANGLES, flowerM.count, flowerM.type, 0, W.flowers.length);
+      { const u = use(PG.reed); gl.uniform1i(u.uKind, 0); drawReeds(); gl.uniform1i(u.uKind, 1); gl.bindVertexArray(foxM.vao); gl.drawElementsInstanced(gl.TRIANGLES, foxM.count, foxM.type, 0, foxN); }
+      { const u = use(PG.flower); gl.uniform1f(u.uPuff, 0); gl.bindVertexArray(flowerM.vao); gl.drawElementsInstanced(gl.TRIANGLES, flowerM.count, flowerM.type, 0, W.flowers.length); gl.uniform1f(u.uPuff, 1); drawDandelions(); }
       u = use(PG.props); gl.uniform4f(u.uPScr, cam.px, cam.fy, cam.pd, 1); gl.uniform2f(u.uRes, SC.w, SC.h); propsM.draw();
       gl.bindBuffer(gl.ARRAY_BUFFER, koiBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, koiInst);
       use(PG.koi); gl.bindVertexArray(koiM.vao); gl.drawElementsInstanced(gl.TRIANGLES, koiM.count, koiM.type, 0, W.koi.length);
@@ -794,20 +894,33 @@
     addEventListener('keyup', (e) => { keys[e.code] = false; });
     addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.distT = clamp(cam.distT * (1 + e.deltaY * 0.0012), 10, 34); }, { passive: false });
+    // 手机竖拿时整页转成横屏；触点从屏幕坐标换回游戏坐标
+    const app = $('app');
+    let ROT = false;
+    function orient() {
+      const touch = coarse || document.body.classList.contains('touch');
+      ROT = touch && innerHeight > innerWidth * 1.05;
+      app.style.setProperty('--vw', innerWidth + 'px'); app.style.setProperty('--vh', innerHeight + 'px');
+      document.body.classList.toggle('rot', ROT);
+    }
+    orient(); addEventListener('resize', orient); addEventListener('orientationchange', () => setTimeout(orient, 150));
+    const loc = (x, y) => (ROT ? [y, innerWidth - x] : [x, y]);
     const drag = { id: null, x: 0, y: 0, moved: 0, pinch: null };
     const pts = new Map();
     canvas.addEventListener('pointerdown', (e) => {
-      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      const q = loc(e.clientX, e.clientY);
+      pts.set(e.pointerId, q);
       if (pts.size === 2) { const [a, b] = [...pts.values()]; drag.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.distT }; }
-      if (drag.id === null) { drag.id = e.pointerId; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0; canvas.setPointerCapture(e.pointerId); }
+      if (drag.id === null) { drag.id = e.pointerId; drag.x = q[0]; drag.y = q[1]; drag.moved = 0; canvas.setPointerCapture(e.pointerId); }
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!pts.has(e.pointerId)) return;
-      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      const q = loc(e.clientX, e.clientY);
+      pts.set(e.pointerId, q);
       if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); cam.distT = clamp(drag.pinch.dist * (drag.pinch.d / d), 10, 34); drag.moved = 99; return; }
       if (e.pointerId !== drag.id) return;
-      const dx = e.clientX - drag.x; drag.moved += Math.abs(dx) + Math.abs(e.clientY - drag.y);
-      drag.x = e.clientX; drag.y = e.clientY;
+      const dx = q[0] - drag.x; drag.moved += Math.abs(dx) + Math.abs(q[1] - drag.y);
+      drag.x = q[0]; drag.y = q[1];
       if (drag.moved > 6) { cam.yawT -= dx * 0.006; cam.yaw -= dx * 0.006; }
     });
     const endPtr = (e) => {
@@ -815,12 +928,11 @@
       if (pts.size < 2) drag.pinch = null;
       if (e.pointerId !== drag.id) return;
       drag.id = null;
-      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(e.clientX, e.clientY);
+      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(...loc(e.clientX, e.clientY));
     };
     canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
     function clickAt(cx, cy) {
-      const r = canvas.getBoundingClientRect();
-      const nx = ((cx - r.left) / r.width) * 2 - 1, ny = 1 - ((cy - r.top) / r.height) * 2;
+      const nx = (cx / canvas.clientWidth) * 2 - 1, ny = 1 - (cy / canvas.clientHeight) * 2;
       const a = M4.xform(F.inv, nx, ny, -1), b = M4.xform(F.inv, nx, ny, 1);
       const p0 = [a[0] / a[3], a[1] / a[3], a[2] / a[3]], p1 = [b[0] / b[3], b[1] / b[3], b[2] / b[3]];
       if (Math.abs(p1[1] - p0[1]) < 1e-6) return;
@@ -832,10 +944,11 @@
     // 触屏摇杆与按钮
     const stick = $('stick'), knob = $('knob');
     let stickId = null, sc = [0, 0];
-    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = [r.left + r.width / 2, r.top + r.height / 2]; moveStick(e); });
+    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = loc(r.left + r.width / 2, r.top + r.height / 2); moveStick(e); });
     const moveStick = (e) => {
       if (e.pointerId !== stickId) return;
-      let dx = e.clientX - sc[0], dy = e.clientY - sc[1]; const l = Math.hypot(dx, dy), m = 46;
+      const q = loc(e.clientX, e.clientY);
+      let dx = q[0] - sc[0], dy = q[1] - sc[1]; const l = Math.hypot(dx, dy), m = 46;
       if (l > m) { dx *= m / l; dy *= m / l; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
       joy.x = dx / m; joy.y = -dy / m; joy.run = l > m * 1.25;
@@ -848,7 +961,7 @@
     $('bRotL').addEventListener('click', () => { cam.yawT += Math.PI / 4; });
     $('bRotR').addEventListener('click', () => { cam.yawT -= Math.PI / 4; });
     if (coarse) document.body.classList.add('touch');
-    addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
+    addEventListener('touchstart', () => { document.body.classList.add('touch'); orient(); }, { once: true, passive: true });
 
     // ---------- 设置面板 ----------
     const save = () => store.set('pxs', JSON.stringify({ blur: S.blur, band: S.band, sat: S.sat, time: S.time, wind: S.wind }));
@@ -871,13 +984,13 @@
 
     // ---------- 主循环 ----------
     const autoQ = { t: 0, frames: 0, done: !!params.get('q') || !!store.get('pxq') };
-    let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0;
+    let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0, timeScale = 1;
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
     if (!coarse) toast('WASD 走动 · 空格挥剑 · K 肚皮滑行', 4.5);
-    window.__px = { P, cam, S, W, act, keys, setQ: (q) => { qName = q; }, frames: () => frames };
+    window.__px = { P, cam, S, W, act, keys, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
-      const raw = Math.max(0.001, (now - last) / 1000), dt = Math.min(0.05, raw); last = now; T += dt; frames++;
+      const raw = Math.max(0.001, (now - last) / 1000), dt = Math.min(0.05, raw) * timeScale; last = now; T += dt; frames++;
       resize();
       updatePlayer(dt);
       updateCamera(dt);
