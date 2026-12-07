@@ -560,7 +560,8 @@ void main(){
   vec3 H=normalize(V+uSunDir);
   float gl=uMat.x+uMat.w*0.5;
   float sp=pow(max(dot(N,H),0.0),mix(16.0,90.0,gl))*gl*(pat==2?3.0:1.2);
-  vec3 col=alb*(uSunCol*ndl*sh+hemi(N)*1.1)+uSunCol*sp*sh+rim*uSkyCol*0.35*(0.4+alb)+alb*uMat.z;
+  vec3 em=pat==2?vec3(0.55,0.85,1.35):alb;   // 剑身蓄力时发冷蓝白光
+  vec3 col=alb*(uSunCol*ndl*sh+hemi(N)*1.1)+uSunCol*sp*sh+rim*uSkyCol*0.35*(0.4+alb)+em*uMat.z;
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
 }
 `;
