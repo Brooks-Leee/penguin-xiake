@@ -1,0 +1,903 @@
+'use strict';
+/* 企鹅侠客：主循环——角色控制、草与水的交互、渲染管线与界面 */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('c');
+  const fail = (msg) => { const l = $('load'); l.classList.add('err'); l.classList.remove('gone'); l.textContent = msg; };
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' });
+  if (!gl) { fail('这个浏览器不支持 WebGL2，换新版 Chrome、Edge 或 Safari 试试'); return; }
+  GLU.gl = gl;
+  const HDR = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+  gl.getExtension('OES_texture_float_linear');
+  const RT = HDR ? { ifmt: gl.RGBA16F, type: gl.HALF_FLOAT } : { ifmt: gl.RGBA8, type: gl.UNSIGNED_BYTE };
+  const DEFS = HDR ? '' : '#define ENC8\n';
+  const mkProg = (vs, fs, name) => GLU.program(SH.head + DEFS + SH.common + vs, SH.head + DEFS + SH.common + fs, name);
+
+  const QUAL = {
+    high: { sp: 0.042, inner: 11, outerSp: 0.084, dpr: 2, msaa: 4, shadow: 2048, label: '高' },
+    mid: { sp: 0.052, inner: 10, outerSp: 0.104, dpr: 1.5, msaa: 4, shadow: 2048, label: '中' },
+    low: { sp: 0.07, inner: 8.5, outerSp: 0.14, dpr: 1, msaa: 0, shadow: 1024, label: '低' },
+  };
+  const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 无存储也能玩 */ } } };
+  const params = new URLSearchParams(location.search);
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  let qName = params.get('q') || store.get('pxq') || (coarse ? 'low' : 'mid');
+  if (!QUAL[qName]) qName = 'mid';
+  const S = { blur: 1, band: 0.085, sat: 1.08, time: 0.34, wind: 1.0, rain: false };
+  try { Object.assign(S, JSON.parse(store.get('pxs') || '{}')); } catch (e) { /* 忽略坏存档 */ }
+  S.rain = false;
+
+  requestAnimationFrame(() => setTimeout(() => { try { start(); } catch (e) { console.error(e); fail('出错了：' + e.message); } }, 40));
+
+  function start() {
+    const W = buildWorld();
+    const N = WORLD.n;
+
+    // ---------- 纹理与渲染目标 ----------
+    const worldTex = GLU.tex(N, N, gl.RGBA16F, gl.RGBA, gl.FLOAT, W.tex);
+    const noiseTex = GLU.tex(256, 256, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, makeNoiseData(256), { wrap: gl.REPEAT, mip: true });
+
+    // 交互贴图双输出：A 弹簧场，B 割草/足印/残留倒伏
+    const IN = { size: 640, world: 40, ox: 0, oz: 0, a: [], b: [], fbo: [], cur: 0 };
+    for (let i = 0; i < 2; i++) {
+      const ta = GLU.tex(IN.size, IN.size, RT.ifmt, gl.RGBA, RT.type, null), tb = GLU.tex(IN.size, IN.size, RT.ifmt, gl.RGBA, RT.type, null);
+      const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ta, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, tb, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.clearBufferfv(gl.COLOR, 0, HDR ? [0, 0, 0, 0] : [0.5, 0.5, 0.5, 0.5]);
+      gl.clearBufferfv(gl.COLOR, 1, HDR ? [0, 0, 0, 0] : [0, 0, 0.5, 0.5]);
+      IN.a.push(ta); IN.b.push(tb); IN.fbo.push(f);
+    }
+
+    const SIM = { n: 512, ox: POND.x - 15.5, oz: POND.z - 14.5, size: 30, tex: [], fbo: [], cur: 0, on: HDR };
+    if (HDR) {
+      for (let i = 0; i < 2; i++) { const t = GLU.tex(SIM.n, SIM.n, RT.ifmt, gl.RGBA, RT.type, null); const fb = GLU.fbo(t); SIM.tex.push(t); SIM.fbo.push(fb.f); if (!fb.ok) SIM.on = false; }
+      for (const f of SIM.fbo) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+    }
+    if (!SIM.on) { const t = GLU.tex(1, 1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); SIM.tex = [t, t]; }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const shadow = { size: 0, tex: null, fbo: null };
+    function makeShadow(size) {
+      if (shadow.size === size) return;
+      if (shadow.tex) { gl.deleteTexture(shadow.tex); gl.deleteFramebuffer(shadow.fbo); }
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+      shadow.tex = t; shadow.fbo = GLU.fbo(null, t).f; shadow.size = size;
+    }
+
+    const SC = { w: 0, h: 0, q: '', ms: null, rb: [], tex: null, fbo: null, half: [], hw: 0, hh: 0 };
+    function pickSamples(want) {
+      if (!want) return 0;
+      try { const s = gl.getInternalformatParameter(gl.RENDERBUFFER, RT.ifmt, gl.SAMPLES); let best = 0; for (const v of s || []) if (v <= want && v > best) best = v; return best; } catch (e) { return 0; }
+    }
+    function resize() {
+      const q = QUAL[qName];
+      const dpr = Math.min(window.devicePixelRatio || 1, q.dpr);
+      const w = Math.max(16, Math.round(canvas.clientWidth * dpr)), h = Math.max(16, Math.round(canvas.clientHeight * dpr));
+      makeShadow(q.shadow);
+      if (w === SC.w && h === SC.h && SC.q === qName) return;
+      canvas.width = w; canvas.height = h; SC.w = w; SC.h = h; SC.q = qName;
+      if (SC.ms) { gl.deleteFramebuffer(SC.ms); SC.rb.forEach((r) => gl.deleteRenderbuffer(r)); gl.deleteTexture(SC.tex); gl.deleteFramebuffer(SC.fbo); SC.half.forEach((x) => { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }); }
+      const build = (samples) => {
+        const fb = gl.createFramebuffer(), c = gl.createRenderbuffer(), d = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, c);
+        if (samples) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, RT.ifmt, w, h); else gl.renderbufferStorage(gl.RENDERBUFFER, RT.ifmt, w, h);
+        gl.bindRenderbuffer(gl.RENDERBUFFER, d);
+        if (samples) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h); else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
+        const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        if (!ok) { gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(c); gl.deleteRenderbuffer(d); return false; }
+        SC.ms = fb; SC.rb = [c, d]; return true;
+      };
+      if (!build(pickSamples(q.msaa))) build(0);
+      SC.tex = GLU.tex(w, h, RT.ifmt, gl.RGBA, RT.type, null); SC.fbo = GLU.fbo(SC.tex).f;
+      SC.hw = Math.ceil(w / 2); SC.hh = Math.ceil(h / 2);
+      SC.half = [0, 1, 2, 3].map(() => { const t = GLU.tex(SC.hw, SC.hh, RT.ifmt, gl.RGBA, RT.type, null); return { t, f: GLU.fbo(t).f }; });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    // ---------- 程序 ----------
+    const PG = {
+      terrain: mkProg(SH.terrainVS, SH.terrainFS, 'terrain'),
+      grass: mkProg(SH.grassVS, SH.grassFS, 'grass'),
+      reed: mkProg(SH.reedVS, SH.reedFS, 'reed'),
+      reedD: mkProg(SH.reedVS, SH.depthFS, 'reedD'),
+      flower: mkProg(SH.flowerVS, SH.flowerFS, 'flower'),
+      props: mkProg(SH.propsVS, SH.propsFS, 'props'),
+      propsD: mkProg(SH.propsVS, SH.depthFS, 'propsD'),
+      part: mkProg(SH.partVS, SH.partFS, 'part'),
+      partD: mkProg(SH.partVS, SH.depthFS, 'partD'),
+      koi: mkProg(SH.koiVS, SH.koiFS, 'koi'),
+      lily: mkProg(SH.lilyVS, SH.lilyFS, 'lily'),
+      lilyD: mkProg(SH.lilyVS, SH.depthFS, 'lilyD'),
+      water: mkProg(SH.waterVS, SH.waterFS, 'water'),
+      particle: mkProg(SH.particleVS, SH.particleFS, 'particle'),
+      arc: mkProg(SH.arcVS, SH.arcFS, 'arc'),
+      inter: mkProg(SH.fsq, SH.interFS, 'inter'),
+      sim: mkProg(SH.fsq, SH.simFS, 'sim'),
+      down: mkProg(SH.fsq, SH.downFS, 'down'),
+      bokeh: mkProg(SH.fsq, SH.bokehFS, 'bokeh'),
+      blur: mkProg(SH.fsq, SH.blurFS, 'blur'),
+      comp: mkProg(SH.fsq, SH.compFS, 'comp'),
+    };
+
+    // ---------- 网格 ----------
+    const terrainM = GLU.meshVAO(W.terrain);
+    const propsM = GLU.meshVAO(W.props);
+    const grassV = GLU.vao([{ loc: 0, size: 1, data: new Float32Array(9).map((_, i) => i) }]);
+    const SPH = GLU.meshVAO(geoSphere(18, 28)), CONE = GLU.meshVAO(geoCone(44, 5)), CYL = GLU.meshVAO(geoCylinder(14));
+    const TOR = GLU.meshVAO(geoTorus(1, 0.09, 40, 10)), BLADE = GLU.meshVAO(geoBlade());
+    const emptyVAO = gl.createVertexArray();
+
+    // 野花：茎 + 五瓣花头
+    const flowerGeo = (() => {
+      const o = { pos: [], nor: [], col: [], idx: [] };
+      [0, 0.35, 0.7, 1].forEach((t) => { for (const s of [-1, 1]) { o.pos.push(s, t, 0); o.nor.push(0, 0, 1); o.col.push(0, 0, 0, 0); } });
+      for (let i = 0; i < 3; i++) { const a = i * 2; o.idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      const pet = geoSphere(5, 8);
+      for (let k = 0; k < 5; k++) { const m = M4.create(); M4.rotY(m, (k / 5) * TAU); M4.translate(m, 0, 0.05, 0.55); M4.rotX(m, -0.3); M4.scale(m, 0.42, 0.12, 0.6); pushGeo(o, pet, m, () => [1, 0, 0, 1]); }
+      const mc = M4.create(); M4.translate(mc, 0, 0.1, 0); M4.scale(mc, 0.28, 0.2, 0.28); pushGeo(o, pet, mc, () => [0, 0, 0, 1]);
+      return { pos: new Float32Array(o.pos), nor: new Float32Array(o.nor), col: new Float32Array(o.col), idx: new Uint16Array(o.idx) };
+    })();
+    const flowerInst = new Float32Array(W.flowers.length * 4);
+    const FR = rng(77);
+    W.flowers.forEach((f, i) => { flowerInst.set([f.x, f.z, (f.hue + 0.1 + FR() * 0.8) / 5, f.s], i * 4); });
+    const flowerM = GLU.vao([{ loc: 0, size: 3, data: flowerGeo.pos }, { loc: 1, size: 3, data: flowerGeo.nor }, { loc: 2, size: 4, data: flowerGeo.col }, { loc: 3, size: 4, data: flowerInst, divisor: 1 }], flowerGeo.idx);
+
+    // 睡莲叶 + 荷花（共用实例缓冲）
+    const lilyGeo = (() => {
+      const o = { pos: [0, 0.02, 0], nor: [0, 1, 0], col: [0.026, 0.075, 0.016, 1], idx: [] };
+      const seg = 30, notch = 0.5;
+      for (const [r, y] of [[0.55, 0.018], [1, 0.03]]) for (let i = 0; i <= seg; i++) { const a = notch / 2 + (i / seg) * (TAU - notch); o.pos.push(Math.cos(a) * r, y, Math.sin(a) * r); o.nor.push(...norm3([Math.cos(a) * 0.06 * r, 1, Math.sin(a) * 0.06 * r])); o.col.push(0.034, 0.096, 0.02, 1); }
+      for (let i = 0; i < seg; i++) { const a = 1 + i, b = 1 + seg + 1 + i; o.idx.push(0, a, a + 1, a, b, a + 1, a + 1, b, b + 1); }
+      return { pos: new Float32Array(o.pos), nor: new Float32Array(o.nor), col: new Float32Array(o.col), idx: new Uint16Array(o.idx) };
+    })();
+    const lotusGeo = (() => {
+      const o = { pos: [], nor: [], col: [], idx: [] }, pet = geoSphere(6, 10);
+      const ring = (n, len, lift, y, off) => { for (let k = 0; k < n; k++) { const m = M4.create(); M4.translate(m, 0, y, 0); M4.rotY(m, (k / n) * TAU + off); M4.rotX(m, -lift); M4.translate(m, 0, 0, len * 0.8); M4.scale(m, len * 0.42, 0.035, len); pushGeo(o, pet, m, (lp) => { const t = clamp(lp[2] * 0.5 + 0.5, 0, 1); return [lerp(0.78, 0.74, t), lerp(0.66, 0.24, t), lerp(0.68, 0.34, t), 0]; }); } };
+      ring(8, 0.34, 0.45, 0.04, 0); ring(6, 0.27, 0.95, 0.06, 0.3); ring(5, 0.2, 1.3, 0.08, 0.1);
+      const mc = M4.create(); M4.translate(mc, 0, 0.13, 0); M4.scale(mc, 0.09, 0.05, 0.09); pushGeo(o, pet, mc, () => [1, 0.7, 0.1, 0]);
+      return { pos: new Float32Array(o.pos), nor: new Float32Array(o.nor), col: new Float32Array(o.col), idx: new Uint16Array(o.idx) };
+    })();
+    const lilyInst = new Float32Array(W.lilies.length * 8);
+    const lilyBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lilyBuf); gl.bufferData(gl.ARRAY_BUFFER, lilyInst, gl.DYNAMIC_DRAW);
+    const instAttr = (buf) => [{ loc: 3, size: 4, buf, stride: 32, offset: 0, divisor: 1 }, { loc: 4, size: 4, buf, stride: 32, offset: 16, divisor: 1 }];
+    const meshAttr = (g) => [{ loc: 0, size: 3, data: g.pos }, { loc: 1, size: 3, data: g.nor }, { loc: 2, size: 4, data: g.col }];
+    const padM = GLU.vao([...meshAttr(lilyGeo), ...instAttr(lilyBuf)], lilyGeo.idx);
+    const lotusM = GLU.vao([...meshAttr(lotusGeo), ...instAttr(lilyBuf)], lotusGeo.idx);
+
+    // 锦鲤
+    const koiGeo = (() => {
+      const o = { pos: [], nor: [], col: [], idx: [] }, sp = geoSphere(8, 12), c = () => [0, 0, 0, 0];
+      let m = M4.create(); M4.scale(m, 0.085, 0.065, 0.3); pushGeo(o, sp, m, c);
+      m = M4.create(); M4.translate(m, 0, 0.01, -0.37); M4.scale(m, 0.012, 0.075, 0.12); pushGeo(o, sp, m, c);
+      for (const s of [-1, 1]) { m = M4.create(); M4.translate(m, s * 0.09, -0.02, 0.08); M4.rotY(m, s * 0.6); M4.scale(m, 0.07, 0.008, 0.045); pushGeo(o, sp, m, c); }
+      m = M4.create(); M4.translate(m, 0, 0.06, -0.02); M4.scale(m, 0.008, 0.035, 0.14); pushGeo(o, sp, m, c);
+      return { pos: new Float32Array(o.pos), nor: new Float32Array(o.nor), idx: new Uint16Array(o.idx) };
+    })();
+    const koiInst = new Float32Array(W.koi.length * 8);
+    const koiBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, koiBuf); gl.bufferData(gl.ARRAY_BUFFER, koiInst, gl.DYNAMIC_DRAW);
+    const koiM = GLU.vao([{ loc: 0, size: 3, data: koiGeo.pos }, { loc: 1, size: 3, data: koiGeo.nor }, ...instAttr(koiBuf)], koiGeo.idx);
+
+    // 高芦苇
+    const reedGeo = (() => {
+      const a = [], idx = [];
+      const strip = (part, n, k) => { const base = a.length / 4; for (let i = 0; i <= n; i++) { const t = i / n; a.push(part, t, -1, k, part, t, 1, k); } for (let i = 0; i < n; i++) { const q = base + i * 2; idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } };
+      strip(0, 14, 0); strip(1, 14, 0); strip(2, 6, 0); strip(2, 6, 1); strip(2, 6, 2);
+      return { a: new Float32Array(a), idx: new Uint16Array(idx) };
+    })();
+    const reedN = W.reeds.length / 4;
+    const reedM = GLU.vao([{ loc: 0, size: 4, data: reedGeo.a }, { loc: 3, size: 4, data: W.reeds, divisor: 1 }], reedGeo.idx);
+    const drawReeds = () => { gl.bindVertexArray(reedM.vao); gl.drawElementsInstanced(gl.TRIANGLES, reedM.count, reedM.type, 0, reedN); };
+
+    // 水面四边形
+    const waterM = GLU.vao([{ loc: 0, size: 2, data: new Float32Array([SIM.ox, SIM.oz, SIM.ox + SIM.size, SIM.oz, SIM.ox, SIM.oz + SIM.size, SIM.ox + SIM.size, SIM.oz + SIM.size]) }]);
+
+    // 粒子
+    const PMAX = 2600;
+    const pInst = new Float32Array(PMAX * 12);
+    const pBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.bufferData(gl.ARRAY_BUFFER, pInst.byteLength, gl.DYNAMIC_DRAW);
+    const partM = GLU.vao([{ loc: 0, size: 2, data: new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]) },
+      { loc: 1, size: 4, buf: pBuf, stride: 48, offset: 0, divisor: 1 }, { loc: 2, size: 4, buf: pBuf, stride: 48, offset: 16, divisor: 1 }, { loc: 3, size: 4, buf: pBuf, stride: 48, offset: 32, divisor: 1 }]);
+
+    // 剑气弧带
+    const arcGeo = (() => { const p = [], idx = [], n = 48; for (let i = 0; i <= n; i++) p.push(i / n, 0, i / n, 1); for (let i = 0; i < n; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } return { p: new Float32Array(p), idx: new Uint16Array(idx) }; })();
+    const arcM = GLU.vao([{ loc: 0, size: 2, data: arcGeo.p }], arcGeo.idx);
+
+    // ---------- 状态 ----------
+    const F = { vp: M4.create(), view: M4.create(), proj: M4.create(), inv: M4.create(), camPos: [0, 0, 0], time: 0, sunDir: [0, 1, 0], sunCol: [3, 3, 3], skyCol: [0.4, 0.5, 0.7], gndCol: [0.1, 0.1, 0.05], fogCol: [0.6, 0.7, 0.8], rain: 0, wind: [0.94, 0.34, 0.8], player: [0, 0, 0, 0.55], lightVP: M4.create(), lv: M4.create(), lp: M4.create(), shadowTexel: 1 / 2048, camR: [1, 0, 0], camU: [0, 1, 0] };
+    const SLASH = 0.42;
+    const P = { x: W.spawn.x, z: W.spawn.z, y: W.heightAt(W.spawn.x, W.spawn.z), vx: 0, vz: 0, face: -2.2, spin: 0, mode: 0, swim: 0, phase: 0, step: 0, speed: 0, walkAmt: 0,
+      slashT: 9, slashCD: 0, slideT: 0, slideCD: 0, pitch: 0, roll: 0, bob: 0, headYaw: 0, headPitch: 0, blink: 1, blinkT: 2, lookT: 3, look: 0,
+      flipL: 0.2, flipR: 0.2, swingL: 0, swingR: 0, wet: 0, lastA: 0, hatTilt: 0, wasSwim: 0, wadeT: 0, bobT: 0 };
+    const cam = { yaw: -2.2, yawT: -2.2, pitch: 0.84, dist: 19, distT: 19, x: P.x, y: P.y, z: P.z, shake: 0, fy: 0.5 };
+    const keys = {}, act = { slash: false, slide: false }, joy = { x: 0, y: 0 };
+    let T = 0;
+
+    const C = {
+      dark: srgb('#232a3d'), cream: srgb('#f5eedc'), orange: srgb('#f29a2e'), black: [0.008, 0.008, 0.012], white: [1, 1, 1], pink: srgb('#f3a2ab'),
+      straw: srgb('#c19a55'), wood: srgb('#5b3b22'), indigo: srgb('#3f5cab'), sheath: srgb('#2b1d17'), gold: srgb('#caa24c'), hilt: srgb('#2f5e62'), steel: [0.8, 0.84, 0.9], jade: srgb('#46a892'),
+    };
+
+    // ---------- 交互指令队列 ----------
+    const stamps = [], drops = [];
+    const stamp = (x, z, r, kind, dx, dz, str, rate) => { if (stamps.length < 16) stamps.push([x, z, r, kind, dx, dz, str, rate]); };
+    const drop = (x, z, r, s) => { if (drops.length < 24 && x > SIM.ox && z > SIM.oz && x < SIM.ox + SIM.size && z < SIM.oz + SIM.size) drops.push([x, z, r, s]); };
+    const stArr = new Float32Array(64), sdArr = new Float32Array(64), drArr = new Float32Array(96);
+
+    // ---------- 粒子 ----------
+    const parts = [];
+    const emit = (o) => { if (parts.length < PMAX - 40) parts.push(Object.assign({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 1, size: 0.05, r: 1, g: 1, b: 1, a: 1, rot: 0, vr: 0, type: 0, st: 1, grav: 9.8, drag: 0.4, rest: 0, seed: Math.random() * 10 }, o)); };
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    function splash(x, z, n, power) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * TAU, s = rnd(0.4, 1.6) * power;
+        emit({ x: x + Math.cos(a) * 0.15, y: WL + 0.05, z: z + Math.sin(a) * 0.15, vx: Math.cos(a) * s, vy: rnd(2.2, 4.2) * power, vz: Math.sin(a) * s, life: rnd(0.6, 1.1), size: rnd(0.025, 0.05), r: 0.75, g: 0.88, b: 0.95, a: 0.85, type: 0, grav: 9.8 });
+      }
+    }
+    function clippings(x, z, n, ax, az) {
+      for (let i = 0; i < n; i++) {
+        const g = rnd(0.6, 1.1);
+        emit({ x: x + rnd(-0.25, 0.25), y: W.heightAt(x, z) + rnd(0.1, 0.35), z: z + rnd(-0.25, 0.25), vx: ax * rnd(1.5, 3.5) + rnd(-1, 1), vy: rnd(2, 4.2), vz: az * rnd(1.5, 3.5) + rnd(-1, 1), life: rnd(2.5, 4.5), size: rnd(0.05, 0.09), r: 0.16 * g, g: 0.42 * g, b: 0.06 * g, type: 1, st: 0.22, grav: 6.5, drag: 1.6, rot: rnd(0, TAU), vr: rnd(-14, 14) });
+      }
+    }
+    const PETAL = [[0.98, 0.62, 0.7], [0.95, 0.5, 0.6], [1, 0.78, 0.82]];
+    const FLOWER_RGB = [[0.95, 0.94, 0.9], [1, 0.82, 0.2], [0.98, 0.55, 0.7], [0.72, 0.62, 1], [1, 0.6, 0.25]];
+
+    // ---------- 动作 ----------
+    function swordAngle() { return P.face + P.spin; }
+    function startSlash() {
+      P.slashT = 0; P.slashCD = SLASH + 0.12; P.lastA = swordAngle(); cam.shake = 0.12;
+      if (P.mode === 1) { P.mode = 0; }
+      for (const l of W.lilies) { const dx = l.x - P.x, dz = l.z - P.z, d = Math.hypot(dx, dz); if (d < 2.4 && d > 0.01) { l.vx += (dx / d) * 1.6; l.vz += (dz / d) * 1.6; l.vr += rnd(-2, 2); } }
+      for (const f of W.flies) if (Math.hypot(f.x - P.x, f.z - P.z) < 5) f.flee = 3;
+    }
+    function startSlide(wx, wz, mag) {
+      let dx = wx, dz = wz;
+      if (mag < 0.1) { dx = Math.sin(P.face); dz = Math.cos(P.face); }
+      const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      const sp = Math.max(Math.hypot(P.vx, P.vz) * 1.25, 6.8);
+      P.vx = dx * sp; P.vz = dz * sp; P.mode = 1; P.slideT = 0; P.slideCD = 0.7; P.face = Math.atan2(dx, dz);
+      if (P.swim < 0.3) { clippings(P.x, P.z, 6, -dx * 0.3, -dz * 0.3); stamp(P.x, P.z, 1.8, 3, 0, 0, 6, 0); }
+    }
+    function sweepSword() {
+      // 剑扫过的弧：割草、溅水、惊花
+      const a1 = swordAngle(); let a0 = P.lastA; P.lastA = a1;
+      const k = P.slashT / SLASH;
+      if (k < 0.06 || k > 0.92) return;
+      const steps = Math.min(4, Math.ceil(Math.abs(a1 - a0) / 0.32));
+      for (let s = 1; s <= steps; s++) {
+        const a = lerp(a0, a1, s / steps), dx = -Math.cos(a), dz = Math.sin(a);
+        const tx = -dz, tz = dx;
+        for (const r of [0.75, 1.3]) {
+          const x = P.x + dx * r, z = P.z + dz * r, g = W.heightAt(x, z);
+          if (g < WL - 0.02) { drop(x, z, 0.18, -0.05); if (Math.random() < 0.6) splash(x, z, 3, 0.6); continue; }
+          stamp(x, z, r < 1 ? 0.45 : 0.5, 1, 0, 0, 1, 1);
+          const dens = W.grassAt(x, z);
+          if (dens > 0.25) clippings(x, z, Math.round(2 + dens * 3), dx * 0.6 + tx * 0.8, dz * 0.6 + tz * 0.8);
+        }
+      }
+      for (const f of W.flowers) {
+        if (T - f.cutT < 20) continue;
+        const dx = f.x - P.x, dz = f.z - P.z, d = Math.hypot(dx, dz);
+        if (d < 0.35 || d > 1.75) continue;
+        const fa = Math.atan2(dz, -dx);
+        if (Math.abs(wrapAngle(fa - a1)) < 0.45) {
+          f.cutT = T;
+          const c = FLOWER_RGB[f.hue];
+          for (let i = 0; i < 6; i++) emit({ x: f.x, y: W.heightAt(f.x, f.z) + 0.45, z: f.z, vx: rnd(-1.2, 1.2) + dx, vy: rnd(1.5, 3), vz: rnd(-1.2, 1.2) + dz, life: rnd(3, 6), size: rnd(0.035, 0.05), r: c[0], g: c[1], b: c[2], type: 2, st: 1, grav: 1.2, drag: 2.2, rot: rnd(0, TAU), vr: rnd(-6, 6) });
+        }
+      }
+    }
+    function onStep(foot) {
+      if (P.mode !== 0 || P.swim > 0.5) return;
+      const s = foot ? 1 : -1, c = Math.cos(P.face), sn = Math.sin(P.face);
+      const fx = P.x + c * 0.16 * s + sn * 0.12, fz = P.z - sn * 0.16 * s + c * 0.12;
+      const g = W.heightAt(fx, fz);
+      if (g < WL - 0.01) { drop(fx, fz, 0.13, -0.05); if (P.speed > 2) splash(fx, fz, 3, 0.5); }
+      else if (W.grassAt(fx, fz) < 0.45) {
+        stamp(fx, fz, 0.13, 2, 0, 0, 1, 1);
+        if (P.speed > 3.5) for (let i = 0; i < 2; i++) emit({ x: fx, y: g + 0.05, z: fz, vx: rnd(-0.4, 0.4), vy: rnd(0.3, 0.8), vz: rnd(-0.4, 0.4), life: 0.7, size: rnd(0.08, 0.14), r: 0.62, g: 0.52, b: 0.38, a: 0.35, type: 5, grav: 0.2, drag: 3 });
+      }
+    }
+
+    // ---------- 更新 ----------
+    function updatePlayer(dt) {
+      let ix = 0, iz = 0;
+      if (keys.KeyW || keys.ArrowUp) iz += 1;
+      if (keys.KeyS || keys.ArrowDown) iz -= 1;
+      if (keys.KeyA || keys.ArrowLeft) ix -= 1;
+      if (keys.KeyD || keys.ArrowRight) ix += 1;
+      ix += joy.x; iz += joy.y;
+      const il = Math.hypot(ix, iz); if (il > 1) { ix /= il; iz /= il; }
+      const mag = Math.min(1, il);
+      const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
+      const wx = rx * ix + fx * iz, wz = rz * ix + fz * iz;
+      const ground = W.heightAt(P.x, P.z);
+      const depth = WL - ground;
+      P.swim = damp(P.swim, smoothstep(0.3, 0.52, depth), 5, dt);
+      const running = keys.ShiftLeft || keys.ShiftRight || joy.run;
+      P.slashCD -= dt; P.slideCD -= dt;
+      if (act.slash && P.slashCD <= 0) startSlash();
+      if (act.slide && P.mode === 0 && P.slideCD <= 0 && P.slashT > SLASH) startSlide(wx, wz, mag);
+
+      if (P.mode === 1) {
+        P.slideT += dt;
+        const sp = Math.hypot(P.vx, P.vz), nsp = Math.max(0, sp - (P.swim > 0.5 ? 3 : 1.7) * dt);
+        let a = Math.atan2(P.vx, P.vz);
+        if (mag > 0.1) a += clamp(wrapAngle(Math.atan2(wx, wz) - a), -1.7 * dt, 1.7 * dt);
+        P.vx = Math.sin(a) * nsp; P.vz = Math.cos(a) * nsp;
+        if (nsp < 1.4 || P.slideT > 2.6) P.mode = 0;
+      } else {
+        const maxS = P.swim > 0.5 ? 3.4 : running ? 5.4 : 3.0;
+        const acc = P.swim > 0.5 ? 3 : 11;
+        P.vx = damp(P.vx, wx * maxS, acc, dt); P.vz = damp(P.vz, wz * maxS, acc, dt);
+        if (P.slashT < SLASH) { P.vx = damp(P.vx, 0, 5, dt); P.vz = damp(P.vz, 0, 5, dt); }
+      }
+      let nx = P.x + P.vx * dt, nz = P.z + P.vz * dt;
+      for (const c of W.colliders) {
+        const dx = nx - c.x, dz = nz - c.z, d = Math.hypot(dx, dz), m = c.r + 0.36;
+        if (d < m && d > 1e-4) { nx = c.x + (dx / d) * m; nz = c.z + (dz / d) * m; if (P.mode === 1) { P.vx *= 0.6; P.vz *= 0.6; } }
+      }
+      if (W.heightAt(nx, nz) > 2.3) { nx = P.x; nz = P.z; P.vx *= 0.3; P.vz *= 0.3; }
+      nx = clamp(nx, -43, 43); nz = clamp(nz, -43, 43);
+      P.speed = Math.hypot(nx - P.x, nz - P.z) / Math.max(dt, 1e-4);
+      P.x = nx; P.z = nz;
+      if (P.speed > 0.3 && P.slashT >= SLASH) P.face = dampAngle(P.face, Math.atan2(P.vx, P.vz), P.mode === 1 ? 7 : 12, dt);
+      const g2 = W.heightAt(P.x, P.z);
+      P.bobT += dt;
+      const floatY = WL - 0.46 + Math.sin(P.bobT * 2.3) * 0.025;
+      P.y = damp(P.y, Math.max(g2, lerp(g2, floatY, P.swim)), 14, dt);
+
+      // 挥剑
+      if (P.slashT < SLASH) {
+        P.slashT += dt;
+        const k = Math.min(P.slashT / SLASH, 1);
+        P.spin = (1 - Math.pow(1 - k, 2.6)) * TAU;
+        if (P.slashT - dt < 0.1 && P.slashT >= 0.1) stamp(P.x, P.z, 3.2, 3, 0, 0, 11, 0);
+        sweepSword();
+        if (P.slashT >= SLASH) P.spin = 0;
+      }
+
+      // 步伐与姿态
+      P.walkAmt = damp(P.walkAmt, P.mode === 0 ? clamp(P.speed / 3, 0, 1.5) : 0, 8, dt);
+      P.phase += P.speed * dt * (P.swim > 0.5 ? 2.4 : 5.4) + (P.swim > 0.5 ? dt * 2 : 0);
+      const st = Math.floor(P.phase / Math.PI);
+      if (st !== P.step) { P.step = st; onStep(st & 1); }
+      const sn = Math.sin(P.phase), wa = Math.min(P.walkAmt, 1);
+      const swimP = P.swim > 0.5;
+      P.roll = damp(P.roll, P.mode === 0 && !swimP ? sn * 0.17 * wa : swimP ? sn * 0.08 : 0, 12, dt);
+      P.bob = P.mode === 0 && !swimP ? Math.abs(Math.cos(P.phase)) * 0.06 * wa + Math.sin(T * 2.4) * 0.008 : 0;
+      const tp = P.mode === 1 ? 1.42 : swimP ? 1.2 : (running ? 0.2 : 0.09) * wa;
+      P.pitch = damp(P.pitch, tp, P.mode === 1 ? 10 : 6, dt);
+      P.headPitch = damp(P.headPitch, -P.pitch * 0.8, 8, dt);
+      P.hatTilt = damp(P.hatTilt, -P.pitch * 0.15 + (running ? -0.1 : 0), 6, dt);
+      let fo = 0.18 + wa * 0.1, sw = sn * 0.45 * wa;
+      if (swimP) { fo = 0.9 + Math.sin(P.phase * 1.6) * 0.35; sw = Math.cos(P.phase * 1.6) * 0.6; }
+      if (P.mode === 1) { fo = 0.3; sw = -0.9; }
+      let foR = fo, swR = sw;
+      if (P.slashT < SLASH) { foR = 1.5; swR = 0; fo = 0.7; }
+      P.flipL = damp(P.flipL, fo, 14, dt); P.flipR = damp(P.flipR, foR, 18, dt);
+      P.swingL = damp(P.swingL, -sw, 14, dt); P.swingR = damp(P.swingR, swR, 14, dt);
+      P.wet = P.swim > 0.4 ? 1 : Math.max(0, P.wet - dt * 0.08);
+      // 眨眼与东张西望
+      P.blinkT -= dt; if (P.blinkT < 0) { P.blinkT = rnd(2, 5); } P.blink = P.blinkT < 0.12 ? 0.12 : 1;
+      P.lookT -= dt; if (P.lookT < 0) { P.lookT = rnd(2, 5); P.look = P.speed < 0.3 ? rnd(-0.6, 0.6) : 0; }
+      P.headYaw = damp(P.headYaw, P.speed < 0.3 ? P.look : 0, 4, dt);
+
+      // 草地留痕、水中尾迹
+      const spd = Math.hypot(P.vx, P.vz);
+      if (P.swim < 0.6) {
+        const dx = spd > 0.1 ? P.vx / spd : 0, dz = spd > 0.1 ? P.vz / spd : 0, k = Math.min(spd / 2, 1);
+        stamp(P.x, P.z, P.mode === 1 ? 0.8 : 0.52, 0, dx * k, dz * k, P.mode === 1 ? 1.3 : 0.95, 1 - Math.exp(-dt * (spd > 0.2 ? 9 : 2.5)));
+      }
+      if (P.swim > 0.45) {
+        drop(P.x + Math.sin(P.face) * 0.25, P.z + Math.cos(P.face) * 0.25, 0.28, -(0.004 + 0.007 * Math.min(spd, 4)));
+        if (Math.sin(P.bobT * 2.3) > 0.995) drop(P.x, P.z, 0.35, -0.03);
+      } else if (g2 < WL - 0.02) {
+        P.wadeT -= dt;
+        if (spd > 0.4 && P.wadeT < 0) { P.wadeT = 0.1; drop(P.x, P.z, 0.22, -0.02); }
+      }
+      if (P.swim > 0.35 && P.wasSwim <= 0.35 && spd > 1.5) { drop(P.x, P.z, 0.45, -0.25); splash(P.x, P.z, 22, 1); }
+      P.wasSwim = P.swim;
+    }
+
+    function updateCamera(dt) {
+      cam.yaw = dampAngle(cam.yaw, cam.yawT, 6, dt);
+      cam.dist = damp(cam.dist, cam.distT, 6, dt);
+      cam.x = damp(cam.x, P.x + P.vx * 0.3, 3.2, dt); cam.z = damp(cam.z, P.z + P.vz * 0.3, 3.2, dt);
+      cam.y = damp(cam.y, Math.max(P.y, WL) + 0.4, 3, dt);
+      cam.shake = Math.max(0, cam.shake - dt);
+      const sk = cam.shake * 0.25, cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+      const tgt = [cam.x + Math.sin(T * 61) * sk, cam.y, cam.z + Math.cos(T * 53) * sk];
+      const eye = [tgt[0] + Math.sin(cam.yaw) * cp * cam.dist, tgt[1] + sp * cam.dist, tgt[2] + Math.cos(cam.yaw) * cp * cam.dist];
+      M4.lookAt(F.view, eye, tgt, [0, 1, 0]);
+      M4.perspective(F.proj, 0.5, SC.w / SC.h, 1, 160);
+      M4.mul(F.vp, F.proj, F.view);
+      M4.invert(F.inv, F.vp);
+      F.camPos = eye;
+      F.camR = [F.view[0], F.view[4], F.view[8]]; F.camU = [F.view[1], F.view[5], F.view[9]];
+      const h = M4.xform(F.vp, P.x, P.y + 0.75, P.z);
+      cam.fy = damp(cam.fy, clamp(h[1] / h[3] * 0.5 + 0.5, 0.2, 0.8), 6, dt);
+      cam.px = h[0] / h[3] * 0.5 + 0.5; cam.pd = Math.hypot(P.x - eye[0], P.y + 0.6 - eye[1], P.z - eye[2]);
+    }
+
+    function updateEnv(dt) {
+      F.rain = damp(F.rain, S.rain ? 1 : 0, 1.2, dt);
+      const t = S.time, warm = Math.pow(1 - Math.sin(t * Math.PI), 1.4);
+      const elev = 0.2 + Math.sin(t * Math.PI) * 0.95, az = lerp(-2.4, 2.4, t) + 0.6;
+      F.sunDir = norm3([Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)]);
+      const dim = 1 - F.rain * 0.62;
+      F.sunCol = mix3([2.65, 2.48, 2.18], [2.8, 1.5, 0.75], warm).map((v) => v * dim);
+      F.skyCol = mix3(mix3([0.4, 0.54, 0.74], [0.5, 0.4, 0.52], warm), [0.42, 0.46, 0.5], F.rain * 0.7);
+      F.gndCol = mix3([0.13, 0.15, 0.07], [0.16, 0.1, 0.06], warm);
+      F.fogCol = mix3(mix3([0.56, 0.7, 0.8], [0.85, 0.58, 0.46], warm), [0.5, 0.55, 0.58], F.rain * 0.8);
+      const wa = 0.35 + Math.sin(T * 0.05) * 0.3;
+      F.wind = [Math.cos(wa), Math.sin(wa), S.wind * (1 + F.rain * 0.5)];
+      F.player = [P.x, P.y, P.z, P.mode === 1 ? 0.75 : 0.58];
+      F.time = T;
+      // 光源视锥跟着镜头，按纹素对齐防抖
+      const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw);
+      const c = [cam.x + fx * 4, 0.3, cam.z + fz * 4], sd = F.sunDir;
+      M4.lookAt(F.lv, [c[0] + sd[0] * 60, c[1] + sd[1] * 60, c[2] + sd[2] * 60], c, Math.abs(sd[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0]);
+      M4.ortho(F.lp, -27, 27, -27, 27, 10, 130);
+      M4.mul(F.lightVP, F.lp, F.lv);
+      const o = M4.xform(F.lightVP, 0, 0, 0), half = shadow.size / 2;
+      F.lightVP[12] += (Math.round(o[0] * half) - o[0] * half) / half;
+      F.lightVP[13] += (Math.round(o[1] * half) - o[1] * half) / half;
+      F.shadowTexel = 1 / shadow.size;
+    }
+
+    let petalAcc = 0, rainAcc = 0;
+    function updateEntities(dt) {
+      // 锦鲤
+      W.koi.forEach((k, i) => {
+        const dpx = k.x - P.x, dpz = k.z - P.z, dpl = Math.hypot(dpx, dpz);
+        if (dpl < 3.4 && P.y < 0.35) k.flee = 1.6;
+        k.flee -= dt;
+        k.turn = damp(k.turn, (vnoise(T * 0.35, k.seed * 50, 3) - 0.5) * 2.6, 2, dt);
+        k.h += k.turn * dt;
+        if (k.flee > 0) k.h = dampAngle(k.h, Math.atan2(dpx, dpz), 5, dt);
+        const lx = k.x + Math.sin(k.h) * 1.3, lz = k.z + Math.cos(k.h) * 1.3;
+        if (WL - W.heightAt(lx, lz) < 0.6) k.h = dampAngle(k.h, Math.atan2(POND.x - k.x, POND.z - k.z) + Math.sin(T + i) * 0.8, 3.5, dt);
+        for (const o of W.koi) { if (o === k) continue; const dx = k.x - o.x, dz = k.z - o.z, d = Math.hypot(dx, dz); if (d < 0.6 && d > 0.01) { k.x += (dx / d) * (0.6 - d) * dt * 3; k.z += (dz / d) * (0.6 - d) * dt * 3; } }
+        const sp = k.flee > 0 ? 3.2 : 0.55 + 0.35 * Math.sin(T * 0.4 + k.seed * 20);
+        k.x += Math.sin(k.h) * sp * dt; k.z += Math.cos(k.h) * sp * dt;
+        if (WL - W.heightAt(k.x, k.z) < 0.35) { k.x -= Math.sin(k.h) * sp * dt * 1.5; k.z -= Math.cos(k.h) * sp * dt * 1.5; k.h += Math.PI * dt * 2; }
+        k.ph += dt * (4 + sp * 7);
+        k.rise -= dt;
+        let ty = -0.4 - 0.12 * Math.sin(T * 0.3 + k.seed * 9);
+        if (k.rise < 0 && k.flee <= 0) { ty = -0.13; if (!k.popped && k.y > -0.17) { k.popped = true; drop(k.x + Math.sin(k.h) * 0.3, k.z + Math.cos(k.h) * 0.3, 0.12, -0.06); } }
+        if (k.rise < -2.2) { k.rise = rnd(6, 14); k.popped = false; }
+        k.y = damp(k.y, Math.max(ty, W.heightAt(k.x, k.z) + 0.12), 1.6, dt);
+        koiInst.set([k.x, k.y, k.z, k.h, k.ph, k.s, k.seed, 0], i * 8);
+      });
+      // 睡莲：被企鹅推开、彼此挤开、回到深水
+      const inWater = P.y < 0.15;
+      W.lilies.forEach((l, i) => {
+        const dx = l.x - P.x, dz = l.z - P.z, d = Math.hypot(dx, dz), rr = l.s + 0.42;
+        if (inWater && d < rr && d > 0.01) { const f = (rr - d) * 14; l.vx += (dx / d) * f * dt + P.vx * dt * 2; l.vz += (dz / d) * f * dt + P.vz * dt * 2; l.vr += (dx * P.vz - dz * P.vx) * dt * 0.6; if (Math.random() < dt * 6) drop(l.x, l.z, 0.18, -0.012); }
+        for (let j = i + 1; j < W.lilies.length; j++) {
+          const o = W.lilies[j], ex = l.x - o.x, ez = l.z - o.z, e = Math.hypot(ex, ez), m = (l.s + o.s) * 0.95;
+          if (e < m && e > 0.001) { const f = (m - e) * 4 * dt; l.vx += (ex / e) * f; l.vz += (ez / e) * f; o.vx -= (ex / e) * f; o.vz -= (ez / e) * f; }
+        }
+        if (WL - W.heightAt(l.x, l.z) < 0.32) { const ex = POND.x - l.x, ez = POND.z - l.z, e = Math.hypot(ex, ez) || 1; l.vx += (ex / e) * dt * 1.2; l.vz += (ez / e) * dt * 1.2; }
+        l.vx += (vnoise(l.x * 0.2, T * 0.05, 5) - 0.5) * dt * 0.12 + F.wind[0] * F.wind[2] * dt * 0.01;
+        l.vz += (vnoise(l.z * 0.2, T * 0.05, 6) - 0.5) * dt * 0.12 + F.wind[1] * F.wind[2] * dt * 0.01;
+        const k = Math.exp(-dt * 1.3); l.vx *= k; l.vz *= k; l.vr *= Math.exp(-dt * 1.8);
+        l.x += l.vx * dt; l.z += l.vz * dt; l.rot += l.vr * dt;
+        lilyInst.set([l.x, l.z, l.rot, l.s, l.flower, l.tint, l.ph, 0], i * 8);
+      });
+      // 蝴蝶
+      for (const f of W.flies) {
+        const dpx = f.x - P.x, dpz = f.z - P.z, dpl = Math.hypot(dpx, dpz);
+        if (dpl < 2.3) f.flee = 2.5;
+        f.flee = Math.max(0, f.flee - dt);
+        f.wt -= dt;
+        if (f.wt < 0 || f.tx === undefined) { f.wt = rnd(0.8, 3); f.tx = f.hx + rnd(-2.2, 2.2); f.tz = f.hz + rnd(-2.2, 2.2); }
+        let tx = f.tx - f.x, tz = f.tz - f.z;
+        if (f.flee > 0) { tx = dpx; tz = dpz; }
+        const tl = Math.hypot(tx, tz) || 1, ms = f.flee > 0 ? 3 : 1.1;
+        f.vx = damp(f.vx, (tx / tl) * ms + Math.sin(T * 3 + f.ph) * 0.5, 2.5, dt); f.vz = damp(f.vz, (tz / tl) * ms + Math.cos(T * 2.6 + f.ph) * 0.5, 2.5, dt);
+        f.x += f.vx * dt; f.z += f.vz * dt;
+        f.y = damp(f.y, W.heightAt(f.x, f.z) + 0.55 + (f.flee > 0 ? 1.3 : 0) + Math.sin(T * 2 + f.wt) * 0.15, 2, dt);
+        f.ph += dt * (17 + f.flee * 6);
+      }
+      // 花瓣
+      petalAcc += dt;
+      if (petalAcc > 0.12) {
+        petalAcc = 0;
+        for (const b of W.blossoms) {
+          if (Math.hypot(b.x - cam.x, b.z - cam.z) > 28 || Math.random() > 0.22) continue;
+          const a = rnd(0, TAU), r = rnd(0, b.r), c = PETAL[(Math.random() * 3) | 0];
+          emit({ x: b.x + Math.cos(a) * r, y: b.y + rnd(-0.3, 0.6), z: b.z + Math.sin(a) * r, vx: rnd(-0.3, 0.3), vz: rnd(-0.3, 0.3), life: rnd(8, 12), size: rnd(0.04, 0.06), r: c[0], g: c[1], b: c[2], type: 2, grav: 0.35, drag: 2.4, rot: rnd(0, TAU), vr: rnd(-3, 3) });
+        }
+      }
+      // 雨
+      if (F.rain > 0.05) {
+        rainAcc += dt * 220 * F.rain;
+        while (rainAcc > 1) {
+          rainAcc -= 1;
+          const x = cam.x + rnd(-16, 16), z = cam.z + rnd(-16, 16);
+          emit({ x, y: W.heightAt(x, z) + rnd(4, 9), z, vx: F.wind[0] * 1.5, vy: -15, vz: F.wind[1] * 1.5, life: 2, size: 0.22, r: 0.75, g: 0.82, b: 0.9, a: 0.5, type: 4, st: 0.05, grav: 0, drag: 0 });
+          if (Math.random() < 0.25) { const dx = SIM.ox + Math.random() * SIM.size, dz = SIM.oz + Math.random() * SIM.size; if (W.heightAt(dx, dz) < WL - 0.05) drop(dx, dz, 0.06, -0.025); }
+        }
+      }
+      // 粒子积分
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.life -= dt;
+        if (p.life <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
+        if (p.rest === 2) { p.x += (F.wind[0] * 0.08 + Math.sin(T + p.seed) * 0.03) * dt; p.z += F.wind[1] * 0.08 * dt; continue; }
+        if (p.rest === 1) continue;
+        p.vy -= p.grav * dt;
+        const k = Math.exp(-p.drag * dt); p.vx *= k; p.vy *= k; p.vz *= k;
+        if (p.type === 2 || p.type === 1) { p.vx += (Math.sin(T * 2.3 + p.seed) * 0.9 + F.wind[0] * F.wind[2] * 0.6) * dt; p.vz += (Math.cos(T * 1.9 + p.seed) * 0.9 + F.wind[1] * F.wind[2] * 0.6) * dt; }
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rot += p.vr * dt;
+        const g = W.heightAt(p.x, p.z);
+        if (p.y < Math.max(g, WL)) {
+          if (p.type === 0 || p.type === 4 || p.type === 5) {
+            if (g < WL && p.type !== 5 && Math.random() < (p.type === 4 ? 0.08 : 0.6)) drop(p.x, p.z, 0.06, -0.015);
+            parts[i] = parts[parts.length - 1]; parts.pop(); continue;
+          }
+          if (g < WL) { p.rest = 2; p.y = WL + 0.012; p.life = Math.min(p.life, rnd(4, 8)); }
+          else { p.rest = 1; p.y = g + 0.012; p.life = Math.min(p.life, rnd(2, 5)); }
+          p.vr = 0;
+        }
+      }
+    }
+
+    // ---------- 绘制 ----------
+    function use(pg, vp) {
+      gl.useProgram(pg.p);
+      const u = pg.u;
+      gl.uniformMatrix4fv(u.uVP, false, vp || F.vp);
+      gl.uniform3fv(u.uCamPos, F.camPos); gl.uniform1f(u.uTime, F.time);
+      gl.uniform3fv(u.uSunDir, F.sunDir); gl.uniform3fv(u.uSunCol, F.sunCol); gl.uniform3fv(u.uSkyCol, F.skyCol);
+      gl.uniform3fv(u.uGndCol, F.gndCol); gl.uniform3fv(u.uFogCol, F.fogCol); gl.uniform1f(u.uRain, F.rain);
+      gl.uniform3fv(u.uWind, F.wind); gl.uniform4fv(u.uPlayer, F.player);
+      gl.uniformMatrix4fv(u.uLightVP, false, F.lightVP); gl.uniform1f(u.uShadowTexel, F.shadowTexel);
+      gl.uniform3f(u.uInterW, IN.ox, IN.oz, IN.world); gl.uniform3f(u.uSimW, SIM.ox, SIM.oz, SIM.size); gl.uniform1f(u.uSimOn, SIM.on ? 1 : 0);
+      gl.uniform1i(u.uWorld, 0); gl.uniform1i(u.uNoise, 1); gl.uniform1i(u.uShadow, 2); gl.uniform1i(u.uInter, 3); gl.uniform1i(u.uSim, 4); gl.uniform1i(u.uInter2, 8);
+      return u;
+    }
+    function bindTex(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
+    function fsq() { gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+    const tmpM = M4.create();
+    const MAT0 = [0.3, 0, 0, 0];
+    function part(u, mesh, base, tx, ty, tz, sx, sy, sz, col, mat, rot) {
+      tmpM.set(base); M4.translate(tmpM, tx, ty, tz); if (rot) rot(tmpM); M4.scale(tmpM, sx, sy, sz);
+      gl.uniformMatrix4fv(u.uModel, false, tmpM); gl.uniform3fv(u.uColor, col); gl.uniform4fv(u.uMat, mat || MAT0);
+      mesh.draw();
+    }
+    function drawPenguin(u) {
+      const R0 = M4.create(); M4.translate(R0, P.x, P.y, P.z); M4.rotY(R0, P.face + P.spin);
+      const B = M4.clone(R0); M4.translate(B, 0, P.bob + 0.45, 0); M4.rotX(B, P.pitch); M4.rotZ(B, P.roll); M4.translate(B, 0, -0.45, 0);
+      const wet = P.wet, gloss = [0.55, 0, 0, wet];
+      part(u, SPH, B, 0, 0.52, 0, 0.44, 0.5, 0.42, C.dark, gloss);
+      part(u, SPH, B, 0, 0.47, 0.15, 0.36, 0.42, 0.3, C.cream, [0.2, 0, 0, wet]);
+      part(u, TOR, B, 0, 0.47, 0, 0.445, 0.55, 0.43, C.indigo, [0.25, 0, 0, 0]);
+      // 腰带结与飘带
+      part(u, SPH, B, -0.2, 0.47, -0.38, 0.07, 0.06, 0.05, C.indigo, [0.25, 0, 0, 0]);
+      const fl = Math.sin(T * 7) * 0.12, drag = Math.min(P.speed, 5) * 0.12;
+      for (const s of [-1, 1]) part(u, SPH, B, -0.2 + s * 0.03, 0.45, -0.41, 0.045, 0.14, 0.016, C.indigo, [0.25, 0, 0, 0], (m) => { M4.rotZ(m, s * 0.3); M4.rotX(m, -0.3 - drag + fl * s); M4.translate(m, 0, -0.12, 0); });
+      // 头部
+      const Hd = M4.clone(B); M4.translate(Hd, 0, 0.82, 0); M4.rotY(Hd, P.headYaw); M4.rotX(Hd, P.headPitch); M4.translate(Hd, 0, -0.82, 0);
+      part(u, SPH, Hd, 0, 1.0, 0.03, 0.34, 0.33, 0.34, C.dark, gloss);
+      part(u, SPH, Hd, 0, 0.965, 0.19, 0.27, 0.235, 0.2, C.cream, [0.2, 0, 0, 0]);
+      for (const s of [-1, 1]) {
+        part(u, SPH, Hd, s * 0.1, 1.03, 0.36, 0.055, 0.075 * P.blink, 0.04, C.black, [1, 0, 0, 0]);
+        if (P.blink > 0.5) part(u, SPH, Hd, s * 0.1 + 0.018, 1.06, 0.392, 0.018, 0.022, 0.012, C.white, [0, 0, 1.4, 0]);
+        part(u, SPH, Hd, s * 0.175, 0.94, 0.33, 0.05, 0.028, 0.02, C.pink, [0, 0, 0.12, 0]);
+      }
+      part(u, SPH, Hd, 0, 0.935, 0.395, 0.085, 0.05, 0.09, C.orange, [0.5, 0, 0.05, 0]);
+      // 斗笠
+      const Ht = M4.clone(Hd); M4.translate(Ht, 0, 1.17, 0); M4.rotX(Ht, -0.1 + P.hatTilt); M4.rotZ(Ht, 0.07);
+      part(u, CONE, Ht, 0, 0, 0, 0.58, 0.27, 0.58, C.straw, [0.12, 1, 0, 0]);
+      part(u, TOR, Ht, 0, 0.01, 0, 0.53, 0.1, 0.53, C.wood, [0.2, 0, 0, 0]);
+      part(u, SPH, Ht, 0, 0.27, 0, 0.045, 0.036, 0.045, C.wood, [0.4, 0, 0, 0]);
+      // 鳍（右鳍握剑）
+      for (const s of [-1, 1]) {
+        const out = s < 0 ? P.flipR : P.flipL, sw = s < 0 ? P.swingR : P.swingL;
+        part(u, SPH, B, s * 0.36, 0.8, 0, 0.085, 0.27, 0.16, C.dark, gloss, (m) => { M4.rotZ(m, s * out); M4.rotX(m, sw); M4.translate(m, 0, -0.24, 0); });
+      }
+      // 脚
+      for (const s of [-1, 1]) {
+        const ph = P.phase + (s > 0 ? 0 : Math.PI), wa = Math.min(P.walkAmt, 1) + (P.swim > 0.5 ? 0.8 : 0);
+        const lift = Math.max(0, Math.sin(ph)) * 0.08 * wa, fwd = Math.cos(ph) * 0.07 * wa;
+        part(u, SPH, B, s * 0.16, 0.035 + lift, 0.13 + fwd, 0.11, 0.045, 0.16, C.orange, [0.3, 0, 0.03, 0], (m) => M4.rotX(m, -lift * 2.5));
+      }
+      // 剑：挥砍时在右鳍，平时背在身后
+      if (P.slashT < SLASH) {
+        const Sw = M4.clone(B); M4.translate(Sw, -0.55, 0.6, 0.08); M4.rotZ(Sw, Math.PI / 2); M4.rotY(Sw, Math.PI / 2);
+        part(u, CYL, Sw, 0, -0.2, 0, 0.026, 0.2, 0.026, C.hilt, [0.3, 0, 0, 0]);
+        part(u, CYL, Sw, 0, -0.01, 0, 0.075, 0.025, 0.05, C.gold, [0.8, 0, 0, 0]);
+        part(u, BLADE, Sw, 0, 0.015, 0, 0.06, 0.95, 0.014, C.steel, [0.9, 2, 0.12, 0]);
+      } else {
+        const Bk = M4.clone(B); M4.translate(Bk, 0.0, 0.64, -0.45); M4.rotX(Bk, 0.22); M4.rotZ(Bk, 0.75);
+        part(u, CYL, Bk, 0, -0.42, 0, 0.038, 0.84, 0.028, C.sheath, [0.4, 0, 0, 0]);
+        part(u, CYL, Bk, 0, 0.42, 0, 0.07, 0.022, 0.05, C.gold, [0.8, 0, 0, 0]);
+        part(u, CYL, Bk, 0, 0.44, 0, 0.026, 0.2, 0.026, C.hilt, [0.3, 0, 0, 0]);
+        part(u, SPH, Bk, 0, 0.66, 0, 0.034, 0.034, 0.034, C.gold, [0.8, 0, 0, 0]);
+        part(u, SPH, Bk, 0, 0.66, 0, 0.022, 0.1, 0.018, C.jade, [0.2, 0, 0.05, 0], (m) => { M4.rotZ(m, -0.75 + Math.sin(T * 5) * 0.15 + P.roll); M4.translate(m, 0, -0.09, 0); });
+      }
+    }
+    function drawLilies(isDepth) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, lilyBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, lilyInst);
+      gl.bindVertexArray(padM.vao); gl.drawElementsInstanced(gl.TRIANGLES, padM.count, padM.type, 0, W.lilies.length);
+      if (!isDepth) { gl.bindVertexArray(lotusM.vao); gl.drawElementsInstanced(gl.TRIANGLES, lotusM.count, lotusM.type, 0, W.lilies.length); }
+    }
+    function drawGrass() {
+      const q = QUAL[qName], u = use(PG.grass);
+      const fwd = [-Math.sin(cam.yaw), -Math.cos(cam.yaw)];
+      const oh = clamp(cam.dist * 1.0, 16, 30), oc = [cam.x + fwd[0] * cam.dist * 0.28, cam.z + fwd[1] * cam.dist * 0.28];
+      gl.uniform2f(u.uFocus, cam.x, cam.z); gl.uniform1f(u.uInnerHalf, q.inner); gl.uniform2f(u.uOuterC, oc[0], oc[1]); gl.uniform1f(u.uOuterHalf, oh);
+      gl.bindVertexArray(grassV.vao);
+      let sp = q.sp, n = Math.ceil((q.inner * 2) / sp) + 1;
+      gl.uniform2f(u.uOrigin, Math.floor((cam.x - q.inner) / sp) * sp, Math.floor((cam.z - q.inner) / sp) * sp);
+      const wm = clamp(sp / 0.05, 1, 1.5);
+      gl.uniform1f(u.uSpacing, sp); gl.uniform1i(u.uGridN, n); gl.uniform1ui(u.uSalt, 1); gl.uniform1i(u.uLayer, 0); gl.uniform1f(u.uWidthMul, wm); gl.uniform1i(u.uVerts, 9);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 9, n * n);
+      sp = q.outerSp; n = Math.ceil((oh * 2) / sp) + 1;
+      gl.uniform2f(u.uOrigin, Math.floor((oc[0] - oh) / sp) * sp, Math.floor((oc[1] - oh) / sp) * sp);
+      gl.uniform1f(u.uSpacing, sp); gl.uniform1i(u.uGridN, n); gl.uniform1ui(u.uSalt, 2); gl.uniform1i(u.uLayer, 1); gl.uniform1f(u.uWidthMul, 1.8 * wm); gl.uniform1i(u.uVerts, 5);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 5, n * n);
+    }
+    function drawParticles() {
+      let n = 0;
+      const put = (x, y, z, s, r, g, b, a, rot, type, st) => { const o = n * 12; pInst[o] = x; pInst[o + 1] = y; pInst[o + 2] = z; pInst[o + 3] = s; pInst[o + 4] = r; pInst[o + 5] = g; pInst[o + 6] = b; pInst[o + 7] = a; pInst[o + 8] = rot; pInst[o + 9] = type; pInst[o + 10] = st; pInst[o + 11] = 0; n++; };
+      for (const p of parts) { if (n >= PMAX) break; put(p.x, p.y, p.z, p.size, p.r, p.g, p.b, p.a * Math.min(1, p.life / 0.6), p.rot, p.type, p.st); }
+      for (const f of W.flies) {
+        if (n >= PMAX) break;
+        const sx = f.vx * F.camR[0] + f.vz * F.camR[2], sy = f.vx * F.camU[0] + f.vz * F.camU[2];
+        put(f.x, f.y, f.z, 0.12, f.col[0], f.col[1], f.col[2], 1, Math.atan2(sy, sx) - Math.PI / 2, 3, 0.25 + 0.75 * Math.abs(Math.cos(f.ph)));
+      }
+      if (!n) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pInst, 0, n * 12);
+      const u = use(PG.particle);
+      gl.uniform3fv(u.uCamR, F.camR); gl.uniform3fv(u.uCamU, F.camU);
+      gl.bindVertexArray(partM.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }
+    function drawArc() {
+      if (P.slashT >= SLASH) return;
+      const k = P.slashT / SLASH, a = swordAngle(), th = Math.atan2(Math.sin(a), -Math.cos(a));
+      const u = use(PG.arc);
+      gl.uniform4f(u.uArc, P.x, P.y + 0.6, P.z, 0);
+      gl.uniform4f(u.uArc2, th, th + 2.4 * (1 - k * 0.6), 0.45, 1.55);
+      gl.uniform1f(u.uAlpha, Math.sin(Math.min(k * 1.15, 1) * Math.PI) * 1.2);
+      gl.bindVertexArray(arcM.vao); gl.drawElements(gl.TRIANGLES, arcM.count, arcM.type, 0);
+    }
+    function blitScene() {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, SC.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, SC.fbo);
+      gl.blitFramebuffer(0, 0, SC.w, SC.h, 0, 0, SC.w, SC.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+
+    let simAcc = 0;
+    function render(dt) {
+      bindTex(0, worldTex); bindTex(1, noiseTex); bindTex(2, null); bindTex(3, IN.a[IN.cur]); bindTex(8, IN.b[IN.cur]); bindTex(4, SIM.tex[SIM.cur]);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+      // 1 阴影
+      gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.fbo); gl.viewport(0, 0, shadow.size, shadow.size); gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.6, 3);
+      use(PG.propsD, F.lightVP); propsM.draw();
+      drawPenguin(use(PG.partD, F.lightVP));
+      use(PG.lilyD, F.lightVP); drawLilies(true);
+      use(PG.reedD, F.lightVP); drawReeds();
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.disable(gl.DEPTH_TEST);
+      // 2 交互贴图（窗口跟着企鹅滚动）
+      const tx = IN.world / IN.size;
+      const nox = Math.round((P.x - IN.world / 2) / tx) * tx, noz = Math.round((P.z - IN.world / 2) / tx) * tx;
+      const shift = [(nox - IN.ox) / IN.world, (noz - IN.oz) / IN.world];
+      IN.ox = nox; IN.oz = noz;
+      stArr.fill(0); sdArr.fill(0);
+      stamps.forEach((s, i) => { stArr.set(s.slice(0, 4), i * 4); sdArr.set(s.slice(4, 8), i * 4); });
+      let nxt = 1 - IN.cur;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, IN.fbo[nxt]); gl.viewport(0, 0, IN.size, IN.size);
+      bindTex(3, null); bindTex(8, null);
+      let u = use(PG.inter);
+      bindTex(5, IN.a[IN.cur]); bindTex(6, IN.b[IN.cur]); gl.uniform1i(u.uPrevA, 5); gl.uniform1i(u.uPrevB, 6);
+      gl.uniform2f(u.uShift, shift[0], shift[1]); gl.uniform1f(u.uDt, dt);
+      gl.uniform4fv(u.uSt, stArr); gl.uniform4fv(u.uSd, sdArr); gl.uniform1i(u.uN, stamps.length);
+      fsq(); IN.cur = nxt; stamps.length = 0; bindTex(6, null);
+      // 3 水波
+      if (SIM.on) {
+        simAcc += dt; let steps = 0;
+        bindTex(4, null);
+        u = use(PG.sim); gl.uniform2f(u.uTx, 1 / SIM.n, 1 / SIM.n);
+        drArr.fill(0); drops.forEach((d, i) => drArr.set(d, i * 4));
+        gl.viewport(0, 0, SIM.n, SIM.n);
+        while (simAcc >= 1 / 60 && steps < 3) {
+          simAcc -= 1 / 60; steps++;
+          nxt = 1 - SIM.cur;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, SIM.fbo[nxt]);
+          bindTex(5, SIM.tex[SIM.cur]); gl.uniform1i(u.uPrev, 5);
+          gl.uniform4fv(u.uDr, drArr); gl.uniform1i(u.uDN, steps === 1 ? drops.length : 0);
+          fsq(); SIM.cur = nxt;
+        }
+        if (steps) drops.length = 0;
+        if (simAcc > 0.1) simAcc = 0;
+      } else drops.length = 0;
+      bindTex(2, shadow.tex); bindTex(3, IN.a[IN.cur]); bindTex(8, IN.b[IN.cur]); bindTex(4, SIM.tex[SIM.cur]); bindTex(5, null);
+      // 4 场景
+      gl.enable(gl.DEPTH_TEST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, SC.ms); gl.viewport(0, 0, SC.w, SC.h);
+      gl.clearColor(F.fogCol[0], F.fogCol[1], F.fogCol[2], 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      use(PG.terrain); terrainM.draw();
+      drawGrass();
+      use(PG.reed); drawReeds();
+      use(PG.flower); gl.bindVertexArray(flowerM.vao); gl.drawElementsInstanced(gl.TRIANGLES, flowerM.count, flowerM.type, 0, W.flowers.length);
+      u = use(PG.props); gl.uniform4f(u.uPScr, cam.px, cam.fy, cam.pd, 1); gl.uniform2f(u.uRes, SC.w, SC.h); propsM.draw();
+      gl.bindBuffer(gl.ARRAY_BUFFER, koiBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, koiInst);
+      use(PG.koi); gl.bindVertexArray(koiM.vao); gl.drawElementsInstanced(gl.TRIANGLES, koiM.count, koiM.type, 0, W.koi.length);
+      drawPenguin(use(PG.part));
+      blitScene();
+      // 5 水面（采样上一步的场景做折射）
+      gl.bindFramebuffer(gl.FRAMEBUFFER, SC.ms);
+      gl.depthMask(false);
+      u = use(PG.water); bindTex(5, SC.tex); gl.uniform1i(u.uScene, 5); gl.uniform2f(u.uRes, SC.w, SC.h); gl.uniform1f(u.uSwim, P.swim);
+      gl.bindVertexArray(waterM.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      bindTex(5, null);
+      gl.depthMask(true);
+      use(PG.lily); drawLilies(false);
+      // 6 粒子与剑气
+      gl.enable(gl.BLEND); gl.depthMask(false);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      drawParticles();
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+      drawArc();
+      gl.disable(gl.BLEND); gl.depthMask(true);
+      blitScene();
+      // 7 移轴后期：半分辨率散景 + 辉光 + 合成
+      gl.disable(gl.DEPTH_TEST);
+      const [hd, hb, b1, b2] = SC.half;
+      gl.viewport(0, 0, SC.hw, SC.hh);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, hd.f); u = use(PG.down); bindTex(5, SC.tex); gl.uniform1i(u.uSrc, 5); gl.uniform2f(u.uTx, 1 / SC.w, 1 / SC.h); fsq();
+      const focus = [cam.fy, S.band, 0.3, S.blur * (SC.hh / 540) * 12];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, hb.f); u = use(PG.bokeh); bindTex(5, hd.t); gl.uniform1i(u.uSrc, 5); gl.uniform2f(u.uTx, 1 / SC.hw, 1 / SC.hh); gl.uniform4fv(u.uFocus, focus); fsq();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, b1.f); u = use(PG.blur); bindTex(5, hd.t); gl.uniform1i(u.uSrc, 5); gl.uniform2f(u.uDir, 1.6 / SC.hw, 0); gl.uniform1f(u.uThresh, 1.0); fsq();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, b2.f); bindTex(5, b1.t); gl.uniform2f(u.uDir, 0, 1.6 / SC.hh); gl.uniform1f(u.uThresh, 0); fsq();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, SC.w, SC.h);
+      u = use(PG.comp);
+      bindTex(5, SC.tex); bindTex(6, hb.t); bindTex(7, b2.t);
+      gl.uniform1i(u.uScene, 5); gl.uniform1i(u.uBlur, 6); gl.uniform1i(u.uBloom, 7);
+      gl.uniform4fv(u.uFocus, focus); gl.uniform4f(u.uGrade, S.sat, 1.0, 0.5, 0.012);
+      fsq();
+      bindTex(5, null); bindTex(6, null); bindTex(7, null);
+    }
+
+    // ---------- 输入 ----------
+    const ui = { toastT: 0 };
+    function toast(msg, sec = 2.6) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); ui.toastT = sec; }
+    addEventListener('keydown', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') return;
+      if (!keys[e.code]) {
+        if (e.code === 'Space' || e.code === 'KeyJ') act.slash = true;
+        if (e.code === 'KeyK' || e.code === 'KeyL') act.slide = true;
+        if (e.code === 'KeyQ') cam.yawT += Math.PI / 4;
+        if (e.code === 'KeyE') cam.yawT -= Math.PI / 4;
+        if (e.code === 'KeyR') setRain(!S.rain);
+      }
+      keys[e.code] = true;
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    });
+    addEventListener('keyup', (e) => { keys[e.code] = false; });
+    addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.distT = clamp(cam.distT * (1 + e.deltaY * 0.0012), 10, 34); }, { passive: false });
+    const drag = { id: null, x: 0, y: 0, moved: 0, pinch: null };
+    const pts = new Map();
+    canvas.addEventListener('pointerdown', (e) => {
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; drag.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.distT }; }
+      if (drag.id === null) { drag.id = e.pointerId; drag.x = e.clientX; drag.y = e.clientY; drag.moved = 0; canvas.setPointerCapture(e.pointerId); }
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); cam.distT = clamp(drag.pinch.dist * (drag.pinch.d / d), 10, 34); drag.moved = 99; return; }
+      if (e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x; drag.moved += Math.abs(dx) + Math.abs(e.clientY - drag.y);
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.moved > 6) { cam.yawT -= dx * 0.006; cam.yaw -= dx * 0.006; }
+    });
+    const endPtr = (e) => {
+      pts.delete(e.pointerId);
+      if (pts.size < 2) drag.pinch = null;
+      if (e.pointerId !== drag.id) return;
+      drag.id = null;
+      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(e.clientX, e.clientY);
+    };
+    canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+    function clickAt(cx, cy) {
+      const r = canvas.getBoundingClientRect();
+      const nx = ((cx - r.left) / r.width) * 2 - 1, ny = 1 - ((cy - r.top) / r.height) * 2;
+      const a = M4.xform(F.inv, nx, ny, -1), b = M4.xform(F.inv, nx, ny, 1);
+      const p0 = [a[0] / a[3], a[1] / a[3], a[2] / a[3]], p1 = [b[0] / b[3], b[1] / b[3], b[2] / b[3]];
+      if (Math.abs(p1[1] - p0[1]) < 1e-6) return;
+      const t = (WL - p0[1]) / (p1[1] - p0[1]);
+      const x = lerp(p0[0], p1[0], t), z = lerp(p0[2], p1[2], t);
+      if (W.heightAt(x, z) < WL - 0.03) { drop(x, z, 0.22, -0.2); splash(x, z, 10, 0.7); for (const k of W.koi) if (Math.hypot(k.x - x, k.z - z) < 2.5) k.flee = 1.2; }
+      else { P.look = clamp(wrapAngle(Math.atan2(x - P.x, z - P.z) - P.face), -0.8, 0.8); P.lookT = 2.5; }
+    }
+    // 触屏摇杆与按钮
+    const stick = $('stick'), knob = $('knob');
+    let stickId = null, sc = [0, 0];
+    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = [r.left + r.width / 2, r.top + r.height / 2]; moveStick(e); });
+    const moveStick = (e) => {
+      if (e.pointerId !== stickId) return;
+      let dx = e.clientX - sc[0], dy = e.clientY - sc[1]; const l = Math.hypot(dx, dy), m = 46;
+      if (l > m) { dx *= m / l; dy *= m / l; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      joy.x = dx / m; joy.y = -dy / m; joy.run = l > m * 1.25;
+    };
+    stick.addEventListener('pointermove', moveStick);
+    const endStick = (e) => { if (e.pointerId !== stickId) return; stickId = null; joy.x = joy.y = 0; joy.run = false; knob.style.transform = ''; };
+    stick.addEventListener('pointerup', endStick); stick.addEventListener('pointercancel', endStick);
+    $('bSlash').addEventListener('pointerdown', (e) => { e.preventDefault(); act.slash = true; });
+    $('bSlide').addEventListener('pointerdown', (e) => { e.preventDefault(); act.slide = true; });
+    $('bRotL').addEventListener('click', () => { cam.yawT += Math.PI / 4; });
+    $('bRotR').addEventListener('click', () => { cam.yawT -= Math.PI / 4; });
+    if (coarse) document.body.classList.add('touch');
+    addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
+
+    // ---------- 设置面板 ----------
+    const save = () => store.set('pxs', JSON.stringify({ blur: S.blur, band: S.band, sat: S.sat, time: S.time, wind: S.wind }));
+    function setRain(on) { S.rain = on; $('sRain').checked = on; toast(on ? '下雨了，水面会起满涟漪' : '雨停了'); }
+    $('gear').addEventListener('click', () => { const p = $('panel'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); });
+    for (const [id, key] of [['sBlur', 'blur'], ['sBand', 'band'], ['sSat', 'sat'], ['sTime', 'time'], ['sWind', 'wind']]) {
+      const el = $(id); el.value = S[key];
+      el.addEventListener('input', () => { S[key] = parseFloat(el.value); save(); });
+    }
+    $('sRain').addEventListener('change', (e) => setRain(e.target.checked));
+    const qBtns = [...document.querySelectorAll('[data-q]')];
+    const markQ = () => qBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === qName)));
+    qBtns.forEach((b) => b.addEventListener('click', () => { qName = b.dataset.q; store.set('pxq', qName); markQ(); autoQ.done = true; }));
+    markQ();
+    $('reset').addEventListener('click', () => {
+      Object.assign(S, { blur: 1, band: 0.085, sat: 1.08, time: 0.34, wind: 1.0 });
+      for (const [id, key] of [['sBlur', 'blur'], ['sBand', 'band'], ['sSat', 'sat'], ['sTime', 'time'], ['sWind', 'wind']]) $(id).value = S[key];
+      save();
+    });
+
+    // ---------- 主循环 ----------
+    const autoQ = { t: 0, frames: 0, done: !!params.get('q') || !!store.get('pxq') };
+    let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0;
+    resize(); updateEnv(0); updateCamera(0);
+    $('load').classList.add('gone');
+    if (!coarse) toast('WASD 走动 · 空格挥剑 · K 肚皮滑行', 4.5);
+    window.__px = { P, cam, S, W, act, keys, setQ: (q) => { qName = q; }, frames: () => frames };
+    function frame(now) {
+      const raw = Math.max(0.001, (now - last) / 1000), dt = Math.min(0.05, raw); last = now; T += dt; frames++;
+      resize();
+      updatePlayer(dt);
+      updateCamera(dt);
+      updateEnv(dt);
+      updateEntities(dt);
+      render(dt);
+      act.slash = act.slide = false;
+      if (ui.toastT > 0) { ui.toastT -= dt; if (ui.toastT <= 0) $('toast').classList.remove('on'); }
+      fpsT += raw; fpsN++;
+      if (fpsT > 0.5) { $('fps').textContent = Math.round(fpsN / fpsT) + ' 帧/秒 · ' + SC.w + '×' + SC.h; fpsT = 0; fpsN = 0; }
+      if (!autoQ.done) {
+        autoQ.t += Math.min(raw, 0.5); autoQ.frames++;
+        if (autoQ.t > 4) {
+          const fps = autoQ.frames / autoQ.t;
+          if (fps < 30 && qName !== 'low') { qName = qName === 'high' ? 'mid' : 'low'; markQ(); toast('画面有点卡，已自动调到' + QUAL[qName].label + '画质'); autoQ.t = 0; autoQ.frames = 0; }
+          else autoQ.done = true;
+        }
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+})();
