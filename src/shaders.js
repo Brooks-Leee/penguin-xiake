@@ -737,10 +737,12 @@ void main(){
 }
 `;
 SH.arcFS = `
-in vec2 vUV; uniform float uAlpha;
+in vec2 vUV; uniform float uAlpha; uniform float uShape;
 out vec4 o;
 void main(){
   float x=vUV.x, y=vUV.y;
+  // 剑气：两头尖、中间厚的对称新月
+  if(uShape>0.5) x=1.0-abs(x*2.0-1.0);
   // 新月：越往尾部，内沿越往外收
   float inner=mix(0.96,0.32,pow(x,0.7));
   float body=smoothstep(inner,1.0,y)*smoothstep(1.0,0.94,y);
