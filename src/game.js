@@ -241,14 +241,14 @@
 
     // ---------- 状态 ----------
     const F = { vp: M4.create(), view: M4.create(), proj: M4.create(), inv: M4.create(), camPos: [0, 0, 0], time: 0, sunDir: [0, 1, 0], sunCol: [3, 3, 3], skyCol: [0.4, 0.5, 0.7], gndCol: [0.1, 0.1, 0.05], fogCol: [0.6, 0.7, 0.8], rain: 0, wind: [0.94, 0.34, 0.8], player: [0, 0, 0, 0.55], lightVP: M4.create(), lv: M4.create(), lp: M4.create(), shadowTexel: 1 / 2048, camR: [1, 0, 0], camU: [0, 1, 0] };
+    // 跳劈的节奏：一蹬就起跳 → 空中滞空、剑举过顶蓄力发光 → 砸下 → 剑压在地上再收回
+    const SLAM = { crouch: 0.07, apex: 0.3, hang: 0.48, hit: 0.56, hold: 0.72 };
     // 三段连招：横斩 → 回斩 → 跳起滞空蓄力再下劈。剑的角度相对朝向：0 在右侧，π/2 在正前，π 在左侧
     const MOVES = [null,
       { dur: 0.5, wind: 0.11, a0: -0.3, a1: 3.4, pull: 0.45, rise: -0.05, lunge: 2.2, tw: 0.6, shake: 0.07 },
       { dur: 0.5, wind: 0.1, a0: 3.3, a1: -0.35, pull: 0.42, rise: 0.06, lunge: 1.8, tw: 0.6, shake: 0.07 },
-      { dur: 1.2, wind: 0.74, a0: 1.25, a1: 1.25, pull: 0, rise: 0, lunge: 0, tw: 0.4, shake: 0.3, slam: true },
+      { dur: 1.02, wind: SLAM.hit, a0: 1.25, a1: 1.25, pull: 0, rise: 0, lunge: 0, tw: 0.4, shake: 0.3, slam: true },
     ];
-    // 跳劈的节奏：一蹬就起跳 → 空中滞空、剑举过顶蓄力发光 → 砸下 → 剑压在地上再收回
-    const SLAM = { crouch: 0.07, apex: 0.3, hang: 0.66, hit: 0.74, hold: 0.9 };
     const waves = [];   // 跳劈落地的冲击波：一圈往外推，把草压倒、把水震起
     let hitStop = 0;    // 打中时的顿帧
     const foes = [];    // 蘑菇小妖：在草里蹦跶，看见企鹅就蹦过来撞人，挨三下剑就散成孢子
@@ -386,13 +386,13 @@
       waves.push({ x, z, r: 0.25, t: 0, ph: 0, k: 1, id: P.slashId }, { x, z, r: 0.1, t: -0.09, ph: 1.3, k: 0.55, id: P.slashId });
       if (g < WL - 0.02) { drop(x, z, 0.6, -0.26); splash(x, z, 26, 1.7); }
       else {
-        stamp(x, z, 1.4, 1, 0, 0, 1, 1); stamp(x, z, 4.4, 3, 0, 0, 20, 0); stamp(x, z, 0.8, 2, 0, 0, 1, 1);
+        stamp(x, z, 1.4, 1, 0, 0, 1, 1); stamp(x, z, 2.3, 3, 0, 0, 20, 0); stamp(x, z, 0.8, 2, 0, 0, 1, 1);
         if (W.grassAt(x, z) > 0.2) clippings(x, z, 16, 0, 0);
         for (let i = 0; i < 30; i++) { const b = rnd(0, TAU), v = rnd(1.8, 4); emit({ x: x + Math.cos(b) * 0.3, y: g + 0.05, z: z + Math.sin(b) * 0.3, vx: Math.cos(b) * v, vy: rnd(0.4, 1.6), vz: Math.sin(b) * v, life: rnd(0.8, 1.4), size: rnd(0.12, 0.24), r: 0.6, g: 0.54, b: 0.4, a: 0.35, type: 5, grav: 0.3, drag: 2.4 }); }
         for (let i = 0; i < 14; i++) { const b = rnd(0, TAU), v = rnd(2, 5); emit({ x, y: g + 0.2, z, vx: Math.cos(b) * v, vy: rnd(0.5, 2.5), vz: Math.sin(b) * v, life: rnd(0.2, 0.4), size: rnd(0.04, 0.07), r: 1.5, g: 2.1, b: 2.8, a: 0.9, type: 5, grav: 2, drag: 1.5 }); }
       }
       for (const f of W.flowers) { if (T - f.cutT < 20) continue; const dx = f.x - x, dz = f.z - z, d = Math.hypot(dx, dz); if (d < 1.5) cutFlower(f, dx / (d || 1), dz / (d || 1)); }
-      for (const l of W.lilies) { const dx = l.x - x, dz = l.z - z, d = Math.hypot(dx, dz); if (d < 5) { l.vx += (dx / (d || 1)) * 3; l.vz += (dz / (d || 1)) * 3; l.vr += rnd(-3, 3); } }
+      for (const l of W.lilies) { const dx = l.x - x, dz = l.z - z, d = Math.hypot(dx, dz); if (d < 3) { l.vx += (dx / (d || 1)) * 3; l.vz += (dz / (d || 1)) * 3; l.vr += rnd(-3, 3); } }
       for (const f of W.flies) if (Math.hypot(f.x - x, f.z - z) < 8) f.flee = 3;
       for (const e of foes) if (e.hp > 0 && e.pop >= 1) { const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz); if (d < 2.4) hitFoe(e, 2, dx / (d || 1), dz / (d || 1), 7, 4.2, P.slashId); }
     }
@@ -402,13 +402,13 @@
         w.t += dt;
         if (w.t < 0) continue;
         if (w.t > 0.65) { waves.splice(i, 1); continue; }
-        const r0 = w.r, fade = 1 - w.t / 0.65; w.r += 14 * Math.exp(-w.t * 3) * dt;
+        const r0 = w.r, fade = 1 - w.t / 0.65; w.r += 7 * Math.exp(-w.t * 3) * dt;
         // 冲击波扫过的一圈：草往外倒、水面起波，每帧换一组角度铺满整圈
         w.ph += 0.7;
         for (let k = 0; k < 5; k++) {
           const a = w.ph + (k / 5) * TAU, x = w.x + Math.cos(a) * w.r, z = w.z + Math.sin(a) * w.r;
           if (W.heightAt(x, z) < WL - 0.02) drop(x, z, 0.3, -0.07 * fade * w.k);
-          else stamp(x, z, 1.1, 3, 0, 0, 8 * fade * w.k, 0);
+          else stamp(x, z, 0.6, 3, 0, 0, 8 * fade * w.k, 0);
         }
         for (const d of W.dandelions) {
           if (d.blown > 0.5) continue;
@@ -1031,8 +1031,8 @@
     }
     function drawSlamArc(t) {
       // 跳劈刀光：竖直平面里的一道新月，从头顶劈到地面
-      if (t < SLAM.top || t > SLAM.hit + 0.16) return;
-      const head = swordElev(Math.min(t, SLAM.hit)), tail = swordElev(Math.max(SLAM.top, Math.min(t, SLAM.hit) - 0.06));
+      if (t < SLAM.hang || t > SLAM.hit + 0.16) return;
+      const head = swordElev(Math.min(t, SLAM.hit)), tail = swordElev(Math.max(SLAM.hang, Math.min(t, SLAM.hit) - 0.06));
       if (Math.abs(head - tail) < 0.05) return;
       const A = swordAngle(), u = use(PG.arc);
       gl.uniform4f(u.uArc, P.x - Math.sin(A) * 0.28, P.y + P.hop + P.bob + 0.64, P.z - Math.cos(A) * 0.28, A);
@@ -1047,7 +1047,7 @@
       for (const w of waves) {
         gl.uniform4f(u.uArc, w.x, Math.max(W.heightAt(w.x, w.z), WL) + 0.06, w.z, 0);
         if (w.t < 0) continue;
-        gl.uniform4f(u.uArc2, 0, TAU, Math.max(0.05, w.r - 0.34 * w.k), w.r + 0.03);
+        gl.uniform4f(u.uArc2, 0, TAU, Math.max(0.05, w.r - 0.22 * w.k), w.r + 0.03);
         gl.uniform1f(u.uAlpha, smoothstep(0, 0.04, w.t) * (1 - smoothstep(0.12, 0.62, w.t)) * 1.1 * w.k);
         gl.drawElements(gl.TRIANGLES, arcM.count, arcM.type, 0);
       }
