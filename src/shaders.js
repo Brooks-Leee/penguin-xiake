@@ -60,9 +60,10 @@ float shadowAt(vec3 wp,float bias){
   vec4 lp=uLightVP*vec4(wp,1.0);
   vec3 p=lp.xyz*0.5+0.5;
   if(p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0||p.z>1.0) return cs;
-  float s=0.0;
-  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++) s+=texture(uShadow,vec3(p.xy+vec2(float(i),float(j))*uShadowTexel*1.25,p.z-bias));
-  return s/9.0*cs;
+  // 阴影贴图开了线性比较，每次采样本身就是 2×2 混合，4 次就够软
+  float e=uShadowTexel*0.9, z=p.z-bias;
+  float s=texture(uShadow,vec3(p.xy+vec2(-e,-e),z))+texture(uShadow,vec3(p.xy+vec2(e,-e),z))+texture(uShadow,vec3(p.xy+vec2(-e,e),z))+texture(uShadow,vec3(p.xy+vec2(e,e),z));
+  return s*0.25*cs;
 }
 vec3 hemi(vec3 n){ return mix(uGndCol,uSkyCol,clamp(n.y*0.5+0.5,0.0,1.0)); }
 vec3 applyFog(vec3 c,vec3 wp){ float d=length(wp-uCamPos); float f=1.0-exp(-max(d-24.0,0.0)*0.03); return mix(c,uFogCol,f*0.55); }
@@ -192,32 +193,22 @@ void main(){
 }
 `;
 
-// ---------- 草：实例由 gl_InstanceID 在相机周围的网格上生成 ----------
-SH.grassVS = `
-layout(location=0) in float aV;
+// ---------- 草：每帧先逐片算一次参数（变换反馈写进缓冲），再按顶点拉成草叶 ----------
+// 第一步：gl_VertexID 对应相机周围网格上的一片草，算出位置、弯折、宽度和颜色
+SH.grassTF = `
 uniform vec2 uOrigin; uniform float uSpacing; uniform int uGridN; uniform uint uSalt;
 uniform vec2 uFocus; uniform float uInnerHalf; uniform vec2 uOuterC; uniform float uOuterHalf;
-uniform int uLayer; uniform float uWidthMul; uniform int uVerts;
-out vec3 vWP; out vec3 vN; out vec4 vInfo; out vec3 vBase; out vec3 vTip; out float vGust; out vec3 vT;
+uniform int uLayer; uniform float uWidthMul;
+out vec3 tP0; out vec3 tP1; out vec3 tP2; out vec2 tS; flat out uvec4 tA; flat out uint tB;
+#define KILL { tP0=vec3(0.0); tP1=vec3(0.0); tP2=vec3(0.0); tS=vec2(0.0); tA=uvec4(0u); tB=0u; return; }
 #define CLUMP 0.46
 void main(){
-  int id=gl_InstanceID;
+  int id=gl_VertexID;
   int ix=id%uGridN; int iz=id/uGridN;
   vec2 cellW=uOrigin+vec2(float(ix),float(iz))*uSpacing;
   ivec2 ci=ivec2(floor(cellW/uSpacing+0.5));
-  vec4 r1=hash4(ci,uSalt), r2=hash4(ci,uSalt+7919u);
+  vec4 r1=hash4(ci,uSalt);
   vec2 pos=cellW+(r1.xy-0.5)*uSpacing;
-  // 草丛：找最近的丛心，叶子往里收、再朝外散开，同一丛高矮颜色相近
-  ivec2 cb=ivec2(floor(pos/CLUMP-0.5));
-  vec2 cc=pos; float cd=1e9; vec4 cr=vec4(0.5);
-  for(int j=0;j<2;j++) for(int i=0;i<2;i++){
-    ivec2 c=cb+ivec2(i,j); vec4 hc=hash4(c,977u);
-    vec2 q=(vec2(c)+0.2+hc.xy*0.6)*CLUMP; float d=dot(q-pos,q-pos);
-    if(d<cd){ cd=d; cc=q; cr=hc; }
-  }
-  float cl=0.4+0.5*textureLod(uNoise,pos*0.021+vec2(0.5,0.2),0.0).g;
-  pos+=(cc-pos)*0.3*cl;
-  vec2 fromC=pos-cc; float cdn=min(length(fromC)/CLUMP,1.0);
   float m=max(abs(pos.x-uFocus.x),abs(pos.y-uFocus.y))/uInnerHalf;
   float k=smoothstep(0.62,1.0,m)*1.15;
   float s;
@@ -227,13 +218,32 @@ void main(){
     float mo=max(abs(pos.x-uOuterC.x),abs(pos.y-uOuterC.y))/uOuterHalf;
     s*=1.0-smoothstep(0.86,1.0,mo);
   }
-  vec4 w=worldAt(pos);
+  // 先剔除：不归这一层的、画面外的，后面的计算都省掉
+  vec4 w=s<0.02?vec4(0.0):worldAt(pos);
+  vec4 c0=uVP*vec4(pos.x,w.r+0.35,pos.y,1.0);
+  if(s<0.02||w.g<0.004&&w.a<0.004||c0.w<0.05||abs(c0.x)>c0.w*1.12+1.3||abs(c0.y)>c0.w*1.12+1.3)KILL
+  vec4 r2=hash4(ci,uSalt+7919u);
+  // 草丛：找最近的丛心，叶子往里收、再朝外散开，同一丛高矮颜色相近
+  ivec2 cb=ivec2(floor(pos/CLUMP-0.5));
+  vec2 cc=pos; float cd=1e9; vec2 ch=vec2(0.5);
+  for(int j=0;j<2;j++) for(int i=0;i<2;i++){
+    ivec2 c=cb+ivec2(i,j);
+    uint ha=pcg(uint(c.x+70000)^pcg(uint(c.y+70000)+977u)), hb=pcg(ha);
+    vec2 hc=vec2(uvec2(ha,hb))*(1.0/4294967296.0);
+    vec2 q=(vec2(c)+0.2+hc*0.6)*CLUMP; float d=dot(q-pos,q-pos);
+    if(d<cd){ cd=d; cc=q; ch=hc; }
+  }
+  vec4 cr=vec4(ch,fract(ch*vec2(37.71,53.13)+ch.yx*17.37));
+  float cl=0.4+0.5*textureLod(uNoise,pos*0.021+vec2(0.5,0.2),0.0).g;
+  pos+=(cc-pos)*0.3*cl;
+  vec2 fromC=pos-cc; float cdn=min(length(fromC)/CLUMP,1.0);
+  w.r=worldAt(pos).r;
   bool reed=r2.x<w.a*0.5;
   // 路边：密度按细噪声忽进忽退，边缘才不会是一条直线
   float edge=smoothstep(0.0,0.2,w.b)*smoothstep(1.0,0.55,w.b);
   float gd=w.g+(textureLod(uNoise,pos*0.13+vec2(0.21,0.66),0.0).g-0.5)*0.6*edge;
   if(!reed) s*=clamp((gd-mix(r2.y,cr.y,0.6))*12.0+0.5,0.0,1.0);
-  if(s<0.02){ gl_Position=vec4(0.0,0.0,-2.0,1.0); vWP=vec3(0.0); vN=vec3(0.0,1.0,0.0); vInfo=vec4(0.0); vBase=vec3(0.0); vTip=vec3(0.0); vGust=0.0; vT=vec3(0.0,1.0,0.0); return; }
+  if(s<0.02)KILL
   float hm; vec3 tint=grassTint(pos,hm);
   tint*=mix(1.0,0.88+0.24*cr.w,cl);
   tint=mix(tint,tint*vec3(1.08,1.03,0.85),step(0.82,cr.w)*0.4*cl);
@@ -263,19 +273,9 @@ void main(){
   vec3 P1=P0+dM*h*0.55;
   vec3 P2=P1+dT*h*0.5;
   P2.xz+=vec2(cos(th),sin(th))*sin(uTime*(6.0+r1.z*5.0)+r1.x*40.0)*0.018*h*(0.3+gust)*uWind.z;
-  int vid=gl_VertexID, last=uVerts-1;
-  float t=vid>=last?1.0:float(vid/2)/float(last/2);
-  float side=vid>=last?0.0:float(vid%2)*2.0-1.0;
-  float it=1.0-t;
-  vec3 P=it*it*P0+2.0*it*t*P1+t*t*P2;
-  vec3 T=normalize(2.0*it*(P1-P0)+2.0*t*(P2-P1)+vec3(0.0,1e-4,0.0));
   vec3 S0=vec3(cos(th),0.0,sin(th));
   vec3 Sb=vec3(-bd.y,0.0,bd.x); if(dot(S0,Sb)<0.0) Sb=-Sb;
   vec3 S=normalize(mix(S0,Sb,clamp(L*0.8,0.0,1.0)));
-  float wt=wid*mix(0.8,1.0,smoothstep(0.0,0.3,t))*(1.0-smoothstep(0.3,1.0,t)*0.55)*(0.6+0.4*s);
-  P+=S*side*wt*0.5;
-  vec3 N=normalize(cross(S,T));
-  N=normalize(N+S*side*0.45);
   vec3 tip=tint*(1.0+(r2.y-0.5)*0.3)*(0.84+0.32*r1.y);
   tip=mix(tip,vec3(0.36,0.31,0.12),step(0.955,fract(r2.w*13.7))*0.85);
   tip=mix(tip,tip*vec3(1.06,1.04,0.9),smoothstep(0.55,0.9,hgt));
@@ -284,9 +284,40 @@ void main(){
   // 被踩倒的草整片躺平，根部不再被遮挡，看上去是一条偏亮的倒伏带
   float fl=smoothstep(0.85,1.45,Ld);
   base=mix(base,tip*0.6,fl); tip*=1.0+fl*0.12;
-  vWP=P; vN=N; vInfo=vec4(t,cut,fl,reed?1.0:0.0); vBase=base; vTip=tip; vGust=gust; vT=T;
+  tP0=P0; tP1=P1; tP2=P2; tS=S.xz;
+  tA=uvec4(packHalf2x16(tip.rg),packHalf2x16(vec2(tip.b,base.r)),packHalf2x16(base.gb),packHalf2x16(vec2(cut,fl)));
+  tB=packHalf2x16(vec2(gust,wid*(0.6+0.4*s)*(reed?-1.0:1.0)));
+}
+`;
+// 第二步：每片草按实例读回参数，顶点只沿贝塞尔取点、展宽、算法线
+SH.grassVS = `
+layout(location=1) in vec3 aP0; layout(location=2) in vec3 aP1; layout(location=3) in vec3 aP2; layout(location=4) in vec2 aS;
+layout(location=5) in uvec4 aA; layout(location=6) in uint aB;
+uniform int uVerts;
+out vec3 vWP; out vec3 vN; out vec4 vInfo; out vec3 vBase; out vec3 vTip; out float vGust; out vec3 vT;
+void main(){
+  vec2 gw=unpackHalf2x16(aB); float wt0=gw.y;
+  if(wt0==0.0){ gl_Position=vec4(0.0,0.0,-2.0,1.0); vWP=vec3(0.0); vN=vec3(0.0,1.0,0.0); vInfo=vec4(0.0); vBase=vec3(0.0); vTip=vec3(0.0); vGust=0.0; vT=vec3(0.0,1.0,0.0); return; }
+  bool reed=wt0<0.0; wt0=abs(wt0);
+  int vid=gl_VertexID, last=uVerts-1;
+  float t=vid>=last?1.0:float(vid/2)/float(last/2);
+  float side=vid>=last?0.0:float(vid%2)*2.0-1.0;
+  float it=1.0-t;
+  vec3 P=it*it*aP0+2.0*it*t*aP1+t*t*aP2;
+  vec3 T=normalize(2.0*it*(aP1-aP0)+2.0*t*(aP2-aP1)+vec3(0.0,1e-4,0.0));
+  vec3 S=vec3(aS.x,0.0,aS.y);
+  float wt=wt0*mix(0.8,1.0,smoothstep(0.0,0.3,t))*(1.0-smoothstep(0.3,1.0,t)*0.55);
+  P+=S*side*wt*0.5;
+  vec3 N=normalize(cross(S,T));
+  N=normalize(N+S*side*0.45);
+  vec2 c0=unpackHalf2x16(aA.x), c1=unpackHalf2x16(aA.y), c2=unpackHalf2x16(aA.z), cf=unpackHalf2x16(aA.w);
+  vWP=P; vN=N; vInfo=vec4(t,cf.x,cf.y,reed?1.0:0.0); vBase=vec3(c1.y,c2); vTip=vec3(c0,c1.x); vGust=gw.x; vT=T;
   gl_Position=uVP*vec4(P,1.0);
 }
+`;
+SH.nullFS = `
+out vec4 o;
+void main(){ o=vec4(0.0); }
 `;
 SH.grassFS = `
 in vec3 vWP; in vec3 vN; in vec4 vInfo; in vec3 vBase; in vec3 vTip; in float vGust; in vec3 vT;
@@ -726,13 +757,16 @@ void main(){
 // ---------- 剑气弧光 ----------
 SH.arcVS = `
 layout(location=0) in vec2 aUV;  // x: 0 尾 → 1 刀身；y: 0 内沿 → 1 剑尖
-uniform vec4 uArc;   // 圆心 xyz, 每弧度升降
+uniform vec4 uArc;   // 圆心 xyz, 每弧度升降（竖劈时是剑所在竖直面的朝向角）
 uniform vec4 uArc2;  // 尾角, 头角, 内半径, 外半径
+uniform float uShape; // 0 横扫刀光, 2 竖劈刀光, 3 落地冲击波整圈
 out vec2 vUV;
 void main(){
   float a=mix(uArc2.x,uArc2.y,aUV.x);
   float r=mix(uArc2.z,uArc2.w,aUV.y);
-  vec3 wp=uArc.xyz+vec3(-cos(a)*r,(a-uArc2.y)*uArc.w+(aUV.y-0.5)*0.05,sin(a)*r);
+  vec3 wp;
+  if(uShape>1.5&&uShape<2.5){ vec2 hd=vec2(-cos(uArc.w),sin(uArc.w)); wp=uArc.xyz+vec3(hd.x*cos(a)*r,sin(a)*r,hd.y*cos(a)*r); }
+  else wp=uArc.xyz+vec3(-cos(a)*r,(a-uArc2.y)*uArc.w+(aUV.y-0.5)*0.05,sin(a)*r);
   vUV=aUV; gl_Position=uVP*vec4(wp,1.0);
 }
 `;
@@ -741,8 +775,8 @@ in vec2 vUV; uniform float uAlpha; uniform float uShape;
 out vec4 o;
 void main(){
   float x=vUV.x, y=vUV.y;
-  // 剑气：两头尖、中间厚的对称新月
-  if(uShape>0.5) x=1.0-abs(x*2.0-1.0);
+  // 冲击波整圈一样厚
+  if(uShape>2.5) x=1.0;
   // 新月：越往尾部，内沿越往外收
   float inner=mix(0.96,0.32,pow(x,0.7));
   float body=smoothstep(inner,1.0,y)*smoothstep(1.0,0.94,y);
@@ -750,7 +784,7 @@ void main(){
   float fade=pow(x,1.3);
   float streak=0.75+0.25*sin(y*52.0+x*4.0);
   float a=(body*body*0.5*streak+core*1.15)*fade*uAlpha;
-  vec3 c=mix(vec3(0.3,0.62,1.2),vec3(1.2,1.28,1.35),core);
+  vec3 c=uShape>2.5?mix(vec3(0.75,0.7,0.55),vec3(1.25,1.22,1.12),core):mix(vec3(0.3,0.62,1.2),vec3(1.2,1.28,1.35),core);
   o=vec4(c*a,0.0);
 }
 `;

@@ -151,10 +151,11 @@ const GLU = {
     }
     return s;
   },
-  program(vs, fs, name) {
+  program(vs, fs, name, tfVaryings) {
     const gl = this.gl, p = gl.createProgram();
     gl.attachShader(p, this.shader(gl.VERTEX_SHADER, vs, name + '.vs'));
     gl.attachShader(p, this.shader(gl.FRAGMENT_SHADER, fs, name + '.fs'));
+    if (tfVaryings) gl.transformFeedbackVaryings(p, tfVaryings, gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(name + ' 链接失败：' + gl.getProgramInfoLog(p));
     const u = {};
