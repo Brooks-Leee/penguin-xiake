@@ -152,7 +152,15 @@ function buildWorld() {
   const N = WORLD.n, S = WORLD.step, HF = WORLD.half;
   const H = new Float32Array(N * N), G = new Float32Array(N * N), B = new Float32Array(N * N), A = new Float32Array(N * N), PD = new Float32Array(N * N).fill(99);
   // 小路：逐段光栅化距离
-  const path = catmull(PATH_CTRL, 20);
+  // 中线沿法线叠两层正弦和噪声，路才会弯来弯去而不是一条顺滑大弧
+  const path = catmull(PATH_CTRL, 24);
+  for (let i = 0, len = 0; i < path.length; i++) {
+    const a = path[Math.max(i - 1, 0)], b = path[Math.min(i + 1, path.length - 1)];
+    if (i) len += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
+    const tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1;
+    const off = (1.05 * Math.sin(len * 0.2 + 0.7) + 0.5 * Math.sin(len * 0.47 + 2.1) + (fbm(len * 0.09, 3.7, 2, 31) - 0.5) * 1.6) * smoothstep(0, 6, len);
+    path[i] = [path[i][0] - (tz / tl) * off, path[i][1] + (tx / tl) * off];
+  }
   for (let s = 0; s < path.length - 1; s++) {
     const [ax, az] = path[s], [bx, bz] = path[s + 1];
     const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 3 + HF) / S)), i1 = Math.min(N - 1, Math.ceil((Math.max(ax, bx) + 3 + HF) / S));
@@ -167,8 +175,10 @@ function buildWorld() {
   }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = -HF + i * S, z = -HF + j * S, k = j * N + i;
-    const pw = 0.95 + 0.45 * fbm(x * 0.12, z * 0.12, 2, 21);
-    const pm = smoothstep(pw, pw * 0.5, PD[k]);
+    // 路宽忽宽忽窄，边缘再叠细碎噪声，草才像是从两边乱长进来
+    const pw = 0.82 + 0.5 * fbm(x * 0.12, z * 0.12, 2, 21);
+    const pdw = PD[k] + (fbm(x * 0.42 + 5.3, z * 0.42 + 1.1, 2, 23) - 0.5) * 1.1 + (fbm(x * 1.4, z * 1.4, 2, 25) - 0.5) * 0.45;
+    const pm = smoothstep(pw, pw * 0.6, pdw);
     let h = 0.62 + (fbm(x * 0.028 + 11.3, z * 0.028 + 5.1, 4, 1) - 0.5) * 1.7 + (fbm(x * 0.17 + 2.2, z * 0.17 + 9.4, 3, 2) - 0.5) * 0.2;
     const e = Math.max(Math.abs(x), Math.abs(z));
     h += Math.pow(smoothstep(33, 47.5, e), 1.5) * (4 + 3 * fbm(x * 0.07, z * 0.07, 2, 3));
@@ -184,7 +194,9 @@ function buildWorld() {
     const k = j * N + i, x = -HF + i * S, z = -HF + j * S, h = H[k];
     const hx = H[j * N + Math.min(i + 1, N - 1)] - H[j * N + Math.max(i - 1, 0)], hz = H[Math.min(j + 1, N - 1) * N + i] - H[Math.max(j - 1, 0) * N + i];
     const slope = Math.hypot(hx, hz) / (2 * S);
-    let g = smoothstep(0.2, 0.42, h) * (1 - 0.93 * B[k]) * smoothstep(1.2, 0.7, slope);
+    // 路面上零星冒出的草簇，以及中间没人踩的一溜矮草
+    const tuft = smoothstep(0.56, 0.7, fbm(x * 0.55 + 7.1, z * 0.55 + 2.3, 2, 27)) * 0.75 + smoothstep(0.32, 0.08, PD[k]) * smoothstep(0.45, 0.62, fbm(x * 0.3 + 1.9, z * 0.3 + 6.2, 2, 29)) * 0.5;
+    let g = smoothstep(0.2, 0.42, h) * (1 - B[k] * (0.97 - tuft)) * smoothstep(1.2, 0.7, slope);
     g *= 0.5 + 0.5 * smoothstep(0.32, 0.5, fbm(x * 0.085 + 3.1, z * 0.085 + 8.7, 3, 5));
     G[k] = g;
     const band = smoothstep(-0.32, -0.08, h) * smoothstep(0.32, 0.08, h);
@@ -346,6 +358,7 @@ function buildProps(W) {
     addRock(x, z, sz, R() < 0.5);
   }
   // 灌木：成团的小树丛，随风轻摆，有的开着小白花
+  const FLOWERLET = geoSphere(2, 5);
   const BUSH = [[0.07, 0.17, 0.035], [0.1, 0.21, 0.04], [0.055, 0.15, 0.05], [0.13, 0.2, 0.05]];
   function addBush(x, z, r) {
     const g = W.heightAt(x, z), tint = BUSH[(R() * BUSH.length) | 0], bloom = R() < 0.35;
@@ -358,10 +371,16 @@ function buildProps(W) {
       pushGeo(out, blobGeo(R() * 50, 0.26), mb, (lp, wp) => {
         const up = clamp((wp[1] - g) / (r * 1.3), 0, 1), ao = 0.32 + 0.68 * Math.pow(up, 0.8);
         const sp = 0.86 + 0.28 * vnoise(wp[0] * 4.1, wp[2] * 4.1 + wp[1] * 3, 17);
-        const fl = bloom && up > 0.35 && vnoise(wp[0] * 11, wp[2] * 11 + wp[1] * 9, 19) > 0.7;
-        const c = fl ? [0.72, 0.7, 0.66] : tint;
-        return [c[0] * ao * sp, c[1] * ao * sp, c[2] * ao * sp, 0.1 + 0.28 * up];
+        return [tint[0] * ao * sp, tint[1] * ao * sp, tint[2] * ao * sp, 0.1 + 0.28 * up];
       });
+      // 开花的灌木：顶面点缀小白花，不再把整块面片染白
+      if (bloom) for (let j = 0, nf = (br * 30) | 0; j < nf; j++) {
+        const fa = R() * TAU, fy = 0.3 + R() * 0.65, fr = Math.sqrt(1 - fy * fy);
+        const fx = bx + Math.cos(fa) * fr * br * 0.97, fz = bz + Math.sin(fa) * fr * br * 0.97, fyy = by + fy * br * 0.8 * 0.97;
+        const up = clamp((fyy - g) / (r * 1.3), 0, 1), sz = 0.03 + R() * 0.025, pk = R() < 0.3;
+        const mf = M4.create(); M4.translate(mf, fx, fyy, fz); M4.scale(mf, sz, sz * 0.6, sz);
+        pushGeo(out, FLOWERLET, mf, () => (pk ? [0.8, 0.62, 0.66, 0.1 + 0.28 * up] : [0.8, 0.78, 0.72, 0.1 + 0.28 * up]));
+      }
     }
     colliders.push({ x, z, r: r * 0.7 });
     spots.push([x, z, r]);

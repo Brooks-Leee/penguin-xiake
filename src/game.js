@@ -14,9 +14,9 @@
   const mkProg = (vs, fs, name) => GLU.program(SH.head + DEFS + SH.common + vs, SH.head + DEFS + SH.common + fs, name);
 
   const QUAL = {
-    high: { sp: 0.042, inner: 11, outerSp: 0.084, dpr: 2, msaa: 4, shadow: 2048, label: '高' },
-    mid: { sp: 0.052, inner: 10, outerSp: 0.104, dpr: 1.5, msaa: 4, shadow: 2048, label: '中' },
-    low: { sp: 0.07, inner: 8.5, outerSp: 0.14, dpr: 1, msaa: 0, shadow: 1024, label: '低' },
+    high: { sp: 0.042, inner: 11, outerSp: 0.084, verts: 13, dpr: 2, msaa: 4, shadow: 2048, label: '高' },
+    mid: { sp: 0.052, inner: 10, outerSp: 0.104, verts: 11, dpr: 1.5, msaa: 4, shadow: 2048, label: '中' },
+    low: { sp: 0.07, inner: 8.5, outerSp: 0.14, verts: 9, dpr: 1, msaa: 0, shadow: 1024, label: '低' },
   };
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 无存储也能玩 */ } } };
   const params = new URLSearchParams(location.search);
@@ -132,7 +132,7 @@
     // ---------- 网格 ----------
     const terrainM = GLU.meshVAO(W.terrain);
     const propsM = GLU.meshVAO(W.props);
-    const grassV = GLU.vao([{ loc: 0, size: 1, data: new Float32Array(9).map((_, i) => i) }]);
+    const grassV = GLU.vao([{ loc: 0, size: 1, data: new Float32Array(13).map((_, i) => i) }]);
     const SPH = GLU.meshVAO(geoSphere(18, 28)), CONE = GLU.meshVAO(geoCone(44, 5)), CYL = GLU.meshVAO(geoCylinder(14));
     const TOR = GLU.meshVAO(geoTorus(1, 0.09, 40, 10)), BLADE = GLU.meshVAO(geoBlade());
     const emptyVAO = gl.createVertexArray();
@@ -509,10 +509,10 @@
     function updateEnv(dt) {
       F.rain = damp(F.rain, S.rain ? 1 : 0, 1.2, dt);
       const t = S.time, warm = Math.pow(1 - Math.sin(t * Math.PI), 1.4);
-      const elev = 0.2 + Math.sin(t * Math.PI) * 0.95, az = lerp(-2.4, 2.4, t) + 0.6;
+      const elev = 0.18 + Math.sin(t * Math.PI) * 0.8, az = lerp(-2.4, 2.4, t) + 0.6;
       F.sunDir = norm3([Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)]);
       const dim = 1 - F.rain * 0.62;
-      F.sunCol = mix3([2.65, 2.48, 2.18], [2.8, 1.5, 0.75], warm).map((v) => v * dim);
+      F.sunCol = mix3([2.72, 2.44, 2.0], [2.8, 1.5, 0.75], warm).map((v) => v * dim);
       F.skyCol = mix3(mix3([0.4, 0.54, 0.74], [0.5, 0.4, 0.52], warm), [0.42, 0.46, 0.5], F.rain * 0.7);
       F.gndCol = mix3([0.13, 0.15, 0.07], [0.16, 0.1, 0.06], warm);
       F.fogCol = mix3(mix3([0.56, 0.7, 0.8], [0.85, 0.58, 0.46], warm), [0.5, 0.55, 0.58], F.rain * 0.8);
@@ -730,8 +730,8 @@
       let sp = q.sp, n = Math.ceil((q.inner * 2) / sp) + 1;
       gl.uniform2f(u.uOrigin, Math.floor((cam.x - q.inner) / sp) * sp, Math.floor((cam.z - q.inner) / sp) * sp);
       const wm = clamp(sp / 0.05, 1, 1.5);
-      gl.uniform1f(u.uSpacing, sp); gl.uniform1i(u.uGridN, n); gl.uniform1ui(u.uSalt, 1); gl.uniform1i(u.uLayer, 0); gl.uniform1f(u.uWidthMul, wm); gl.uniform1i(u.uVerts, 9);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 9, n * n);
+      gl.uniform1f(u.uSpacing, sp); gl.uniform1i(u.uGridN, n); gl.uniform1ui(u.uSalt, 1); gl.uniform1i(u.uLayer, 0); gl.uniform1f(u.uWidthMul, wm); gl.uniform1i(u.uVerts, q.verts);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, q.verts, n * n);
       sp = q.outerSp; n = Math.ceil((oh * 2) / sp) + 1;
       gl.uniform2f(u.uOrigin, Math.floor((oc[0] - oh) / sp) * sp, Math.floor((oc[1] - oh) / sp) * sp);
       gl.uniform1f(u.uSpacing, sp); gl.uniform1i(u.uGridN, n); gl.uniform1ui(u.uSalt, 2); gl.uniform1i(u.uLayer, 1); gl.uniform1f(u.uWidthMul, 1.8 * wm); gl.uniform1i(u.uVerts, 5);
