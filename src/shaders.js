@@ -113,10 +113,10 @@ vec3 grassTint(vec2 p,out float hm){
   float n2=textureLod(uNoise,p*0.071+vec2(0.63,0.41),0.0).b;
   float n3=textureLod(uNoise,p*0.23+vec2(0.11,0.77),0.0).r;
   float n4=textureLod(uNoise,p*0.0093+vec2(0.83,0.59),0.0).r;
-  vec3 lush=vec3(0.085,0.22,0.034), fresh=vec3(0.21,0.31,0.058), dry=vec3(0.32,0.28,0.1), cool=vec3(0.055,0.17,0.075);
+  vec3 lush=vec3(0.036,0.125,0.03), fresh=vec3(0.082,0.18,0.038), dry=vec3(0.2,0.19,0.075), cool=vec3(0.026,0.1,0.058);
   vec3 c=mix(lush,fresh,smoothstep(0.3,0.72,n1*0.75+n4*0.25));
   c=mix(c,cool,smoothstep(0.5,0.78,1.0-n2)*0.5);
-  c=mix(c,dry,smoothstep(0.6,0.8,n2*0.5+n3*0.38+n4*0.18)*0.85);
+  c=mix(c,dry,smoothstep(0.62,0.82,n2*0.5+n3*0.38+n4*0.18)*0.55);
   c*=0.9+0.2*n3;
   hm=(0.5+0.75*smoothstep(0.22,0.8,n2))*(0.7+0.6*smoothstep(0.3,0.76,n3))*(0.85+0.3*n4);
   return c;
@@ -145,7 +145,7 @@ void main(){
   float n1=texture(uNoise,vWP.xz*0.07).r, n2=texture(uNoise,vWP.xz*0.45).g, n3=texture(uNoise,vWP.xz*1.7).b;
   float hmT; vec3 gt=grassTint(vWP.xz,hmT);
   vec3 soil=mix(mix(vec3(0.045,0.04,0.02),vec3(0.06,0.05,0.026),n1),gt*vec3(0.5,0.56,0.45)*(0.85+0.3*n3),smoothstep(0.1,0.5,w.g));
-  vec3 dirt=mix(vec3(0.15,0.1,0.055),vec3(0.22,0.16,0.09),n2)*(0.85+0.3*n3);
+  vec3 dirt=mix(vec3(0.13,0.085,0.048),vec3(0.19,0.135,0.078),n2)*(0.85+0.3*n3);
   vec3 sand=mix(vec3(0.26,0.2,0.12),vec3(0.34,0.27,0.17),n2)*(0.9+0.2*n3);
   float pe=texture(uNoise,vWP.xz*0.13+vec2(0.21,0.66)).g;
   float pb=smoothstep(0.22,0.62,w.b-(pe-0.5)*0.5+(n2-0.5)*0.16)*(1.0-smoothstep(0.12,0.45,w.g)*0.75);
@@ -236,28 +236,30 @@ void main(){
   if(s<0.02){ gl_Position=vec4(0.0,0.0,-2.0,1.0); vWP=vec3(0.0); vN=vec3(0.0,1.0,0.0); vInfo=vec4(0.0); vBase=vec3(0.0); vTip=vec3(0.0); vGust=0.0; vT=vec3(0.0,1.0,0.0); return; }
   float hm; vec3 tint=grassTint(pos,hm);
   tint*=mix(1.0,0.88+0.24*cr.w,cl);
-  tint=mix(tint,tint*vec3(1.12,1.02,0.78),step(0.82,cr.w)*0.6*cl);
-  float hgt=min(mix(0.27,0.62,r2.z)*hm,0.95)*(1.0-smoothstep(0.0,0.55,w.b)*0.6);
+  tint=mix(tint,tint*vec3(1.08,1.03,0.85),step(0.82,cr.w)*0.4*cl);
+  float hgt=min(mix(0.29,0.66,r2.z)*hm,1.0)*(1.0-smoothstep(0.0,0.55,w.b)*0.6);
   hgt*=mix(1.0,(0.75+0.5*cr.z)*(1.08-0.4*cdn*cdn),cl);
   float wid=mix(0.03,0.05,r2.w)*uWidthMul;
   if(reed){ hgt=mix(0.75,1.3,r2.z); wid=0.028*uWidthMul; }
   float cut, gust;
   vec2 b=bendAt(pos,w.r,r1.w,cut,gust)*(reed?1.25:1.0);
+  float Ld=length(b);
   // 叶面朝外，整丛像炸开的一蓬；路边的草往路上倒
   float th=mix(r1.w*TAU,atan(fromC.y,fromC.x)+1.5708+(r1.w-0.5)*1.3,cl);
-  b+=vec2(cos(th*1.7+1.3),sin(th*1.7+1.3))*(0.1+0.3*r2.y)*(1.0-cl*0.5);
-  b+=fromC/CLUMP*(0.2+0.35*r2.y)*cl;
+  // 没风时叶子也自带弧度，往一侧弯下去
+  b+=vec2(cos(th*1.7+1.3),sin(th*1.7+1.3))*(0.32+0.42*r2.y)*(1.0-cl*0.45);
+  b+=fromC/CLUMP*(0.32+0.45*r2.y)*cl;
   if(w.b>0.002&&w.b<0.9){
     float e=0.25;
     vec2 gb=vec2(worldAt(pos+vec2(e,0.0)).b-worldAt(pos-vec2(e,0.0)).b,worldAt(pos+vec2(0.0,e)).b-worldAt(pos-vec2(0.0,e)).b);
     b+=gb/max(length(gb),1e-3)*(0.3+0.4*r2.y)*smoothstep(0.0,0.25,w.b);
   }
   float L=length(b); vec2 bd=b/max(L,1e-4);
-  float phi=min(L,1.45)*0.97, phm=phi*0.72;
-  vec3 dT=vec3(bd.x*sin(phi),cos(phi),bd.y*sin(phi));
+  float phi=min(L,1.45)*0.97, phm=phi*0.46, phT=min(phi*1.2+0.1,1.52);
+  vec3 dT=vec3(bd.x*sin(phT),cos(phT),bd.y*sin(phT));
   vec3 dM=vec3(bd.x*sin(phm),cos(phm),bd.y*sin(phm));
   float h=hgt*s*max(1.0-cut*0.86,0.1);
-  vec3 P0=vec3(pos.x,w.r-0.02+smoothstep(0.9,1.4,L)*0.035,pos.y);
+  vec3 P0=vec3(pos.x,w.r-0.02+smoothstep(0.9,1.4,Ld)*0.035,pos.y);
   vec3 P1=P0+dM*h*0.55;
   vec3 P2=P1+dT*h*0.5;
   P2.xz+=vec2(cos(th),sin(th))*sin(uTime*(6.0+r1.z*5.0)+r1.x*40.0)*0.018*h*(0.3+gust)*uWind.z;
@@ -276,11 +278,11 @@ void main(){
   N=normalize(N+S*side*0.45);
   vec3 tip=tint*(1.0+(r2.y-0.5)*0.3)*(0.84+0.32*r1.y);
   tip=mix(tip,vec3(0.36,0.31,0.12),step(0.955,fract(r2.w*13.7))*0.85);
-  tip=mix(tip,tip*vec3(1.15,1.05,0.8),smoothstep(0.55,0.9,hgt));
+  tip=mix(tip,tip*vec3(1.06,1.04,0.9),smoothstep(0.55,0.9,hgt));
   vec3 base=tint*vec3(0.2,0.24,0.18);
   if(reed){ tip=vec3(0.15,0.25,0.055)*(0.8+0.4*r1.y); base=vec3(0.022,0.045,0.018); }
   // 被踩倒的草整片躺平，根部不再被遮挡，看上去是一条偏亮的倒伏带
-  float fl=smoothstep(0.85,1.45,L);
+  float fl=smoothstep(0.85,1.45,Ld);
   base=mix(base,tip*0.6,fl); tip*=1.0+fl*0.12;
   vWP=P; vN=N; vInfo=vec4(t,cut,fl,reed?1.0:0.0); vBase=base; vTip=tip; vGust=gust; vT=T;
   gl_Position=uVP*vec4(P,1.0);
@@ -295,8 +297,8 @@ void main(){
   float t=vInfo.x;
   vec3 alb=mix(vBase,vTip,smoothstep(0.0,0.9,t));
   alb=mix(alb,vec3(0.45,0.5,0.15),vInfo.y*smoothstep(0.4,1.0,t)*0.5);
-  alb=mix(alb,alb*vec3(1.16,1.12,0.8),smoothstep(0.6,1.0,t)*0.4);
-  alb=mix(alb,alb*vec3(1.3,1.27,1.05)+vec3(0.012,0.014,0.004),vGust*smoothstep(0.2,1.0,t)*0.55);
+  alb=mix(alb,alb*vec3(1.1,1.12,0.94),smoothstep(0.6,1.0,t)*0.35);
+  alb=mix(alb,alb*vec3(1.3,1.27,1.05)+vec3(0.012,0.014,0.004),vGust*smoothstep(0.2,1.0,t)*0.45);
   float sh=shadowAt(vWP,0.003);
   // 太阳在叶片背后时透出暖黄绿，逆光看过去整片发亮
   float tr=clamp(-dot(N,L),0.0,1.0)*(0.45+0.55*pow(clamp(dot(-V,L)*0.5+0.5,0.0,1.0),2.0))*(0.25+0.75*t);
@@ -306,9 +308,9 @@ void main(){
   // 丝光沿叶片走向，风把叶子压弯的地方一片片反光
   vec3 T=normalize(vT); vec3 H=normalize(V+L);
   float th=dot(T,H);
-  float sp=pow(sqrt(max(1.0-th*th,0.0)),36.0)*(0.12+0.26*vGust+uRain*0.35)*smoothstep(0.25,1.0,t)*clamp(dot(Nu,L)*0.5+0.6,0.0,1.0);
+  float sp=pow(sqrt(max(1.0-th*th,0.0)),64.0)*(0.07+0.18*vGust+uRain*0.35)*smoothstep(0.25,1.0,t)*clamp(dot(Nu,L)*0.5+0.6,0.0,1.0);
   sp+=pow(max(dot(Nu,H),0.0),28.0)*uRain*0.4*t;
-  vec3 col=alb*(uSunCol*(ndl+tr*vec3(1.0,1.12,0.5)*(0.9+0.9*tr*t))*sh+hemi(Nu)*ao)+uSunCol*vec3(1.0,0.96,0.82)*sp*sh;
+  vec3 col=alb*(uSunCol*(ndl+tr*vec3(0.72,1.1,0.5)*(0.9+0.9*tr*t))*sh+hemi(Nu)*ao)+uSunCol*mix(vec3(0.9,0.95,0.8),alb*5.0,0.35)*sp*sh;
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
 }
 `;
@@ -881,7 +883,7 @@ void main(){
   float l=dot(col,vec3(0.2126,0.7152,0.0722));
   col=mix(vec3(l),col,uGrade.x);
   col=clamp(col,0.0,1.0);
-  col=mix(col,col*col*(3.0-2.0*col),0.22);
+  col=mix(col,col*col*(3.0-2.0*col),0.3);
   col*=mix(vec3(1.0),vec3(1.03,1.0,0.95),smoothstep(0.4,1.0,l));
   col=mix(col,col*vec3(0.94,0.98,1.05),smoothstep(0.4,0.0,l)*0.6);
   vec2 v=vUV-0.5; col*=1.0-dot(v,v)*uGrade.z;

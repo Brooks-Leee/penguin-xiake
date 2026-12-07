@@ -513,9 +513,9 @@
       F.sunDir = norm3([Math.cos(elev) * Math.sin(az), Math.sin(elev), Math.cos(elev) * Math.cos(az)]);
       const dim = 1 - F.rain * 0.62;
       F.sunCol = mix3([2.72, 2.44, 2.0], [2.8, 1.5, 0.75], warm).map((v) => v * dim);
-      F.skyCol = mix3(mix3([0.4, 0.54, 0.74], [0.5, 0.4, 0.52], warm), [0.42, 0.46, 0.5], F.rain * 0.7);
+      F.skyCol = mix3(mix3([0.34, 0.46, 0.63], [0.44, 0.35, 0.46], warm), [0.42, 0.46, 0.5], F.rain * 0.7);
       F.gndCol = mix3([0.13, 0.15, 0.07], [0.16, 0.1, 0.06], warm);
-      F.fogCol = mix3(mix3([0.56, 0.7, 0.8], [0.85, 0.58, 0.46], warm), [0.5, 0.55, 0.58], F.rain * 0.8);
+      F.fogCol = mix3(mix3([0.44, 0.55, 0.62], [0.72, 0.5, 0.4], warm), [0.5, 0.55, 0.58], F.rain * 0.8);
       const wa = 0.35 + Math.sin(T * 0.05) * 0.3;
       F.wind = [Math.cos(wa), Math.sin(wa), S.wind * (1 + F.rain * 0.5)];
       F.player = [P.x, P.y, P.z, P.mode === 1 ? 0.75 : 0.58];
@@ -871,7 +871,7 @@
       u = use(PG.comp);
       bindTex(5, SC.tex); bindTex(6, hb.t); bindTex(7, b2.t);
       gl.uniform1i(u.uScene, 5); gl.uniform1i(u.uBlur, 6); gl.uniform1i(u.uBloom, 7);
-      gl.uniform4fv(u.uFocus, focus); gl.uniform4f(u.uGrade, S.sat, 1.0, 0.5, 0.012);
+      gl.uniform4fv(u.uFocus, focus); gl.uniform4f(u.uGrade, S.sat, 0.84, 0.8, 0.012);
       fsq();
       bindTex(5, null); bindTex(6, null); bindTex(7, null);
     }
