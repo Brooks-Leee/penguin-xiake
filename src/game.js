@@ -821,7 +821,7 @@
         else if (!busy && !(P.combo === 3 && P.slashT < m.dur + 0.15)) { startSlash(1, wx, wz, mag); P.slashQ = 0; }
       }
       // 长按出剑键蓄力：点按照常出剑；按住 0.25 秒就收剑举过头顶聚气，越蓄越亮，松手跳起来劈下去
-      const aHeld = !lock && (keys.Space || keys.KeyJ || ms.atk || joy.atk);
+      const aHeld = !lock && (keys.KeyJ || ms.atk || joy.atk);
       P.atkT = aHeld ? P.atkT + dt : 0;
       const canCharge = !lock && P.swim < 0.6 && P.mode === 0 && !gHeld && P.stagger <= 0;
       if (!P.charging && aHeld && P.atkT > 0.25 && canCharge) {
@@ -1651,9 +1651,8 @@
     addEventListener('keydown', (e) => {
       if (e.target && e.target.tagName === 'INPUT') return;
       if (!keys[e.code]) {
-        if (e.code === 'Space' || e.code === 'KeyJ') act.slash = true;
-        if (e.code === 'KeyK') act.slide = true;
-        if (e.code === 'KeyR') setRain(!S.rain);
+        if (e.code === 'KeyJ') act.slash = true;
+        if (e.code === 'Space' || e.code === 'KeyK') act.slide = true;
         if (e.code === 'KeyM') { Sound.setOn(!Sound.on); toast(Sound.on ? '声音开了' : '静音了'); }
       }
       keys[e.code] = true;
@@ -1751,7 +1750,6 @@
 
     // ---------- 设置面板 ----------
     const save = () => store.set('pxs', JSON.stringify({ blur: S.blur, band: S.band, sat: S.sat, time: S.time, mtime: S.mtime, wind: S.wind, vol: S.vol, music: S.music }));
-    function setRain(on) { S.rain = on; $('sRain').checked = on; toast(on ? '下雨了，水面会起满涟漪' : '雨停了'); }
     $('gear').addEventListener('click', () => { const p = $('panel'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); });
     // 时辰滑块：池塘里是一整天，芦苇荡里只管夕阳高低
     const SLIDERS = [['sBlur', 'blur'], ['sBand', 'band'], ['sSat', 'sat'], ['sTime', W.marsh ? 'mtime' : 'time'], ['sWind', 'wind'], ['sVol', 'vol']];
@@ -1761,7 +1759,6 @@
     }
     Sound.setVol(S.vol); Sound.setMusic(S.music); $('sMusic').checked = S.music;
     $('sMusic').addEventListener('change', (e) => { S.music = e.target.checked; Sound.setMusic(S.music); save(); });
-    $('sRain').addEventListener('change', (e) => setRain(e.target.checked));
     // 换地图：记下来，整页重载
     const mBtns = [...document.querySelectorAll('[data-map]')];
     mBtns.forEach((b) => {
@@ -1783,7 +1780,7 @@
     let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0, timeScale = 1;
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
-    if (!coarse) toast('WASD 走动 · 空格或左键挥剑 · 左键长按蓄力跳劈 · K 滑行 · L 或右键格挡', 4.5);
+    if (!coarse) toast('WASD 走动 · 左键挥剑，长按蓄力跳劈 · 空格滑行 · 右键格挡', 4.5);
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
