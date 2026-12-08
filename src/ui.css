@@ -476,6 +476,94 @@ body.boss #toast { top: calc(var(--top) + 108px); }
 #banner b { font: 700 clamp(29px, 5.8cqw, 52px)/1.15 var(--display); letter-spacing: .3em; padding-left: .3em; }
 #banner span { color: var(--rice); font-size: 13px; }
 
+#beatHud {
+  position: absolute;
+  left: 50%;
+  bottom: max(12px, calc(var(--bottom) - 2px));
+  z-index: 6;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px 5px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--light-line);
+  background: var(--grain), color-mix(in srgb, var(--wash) 76%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px #120e0866;
+  pointer-events: auto;
+}
+
+#beatStyle {
+  border: 1px solid color-mix(in srgb, var(--reed) 45%, transparent);
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: color-mix(in srgb, var(--ink) 72%, transparent);
+  color: var(--rice);
+  font: 600 11px/1.4 var(--body);
+  letter-spacing: .04em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#beatStyle:active { background: var(--seal); }
+
+.beat-track {
+  position: relative;
+  width: 96px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+}
+.beat-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--light-line) 20%, var(--reed) 50%, var(--light-line) 80%, transparent);
+}
+
+#beatCore {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--seal-bright);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--seal-bright) 75%, transparent);
+  transform: rotate(45deg);
+  transition: transform .06s ease-out;
+}
+#beatHud.hit #beatCore {
+  background: var(--rice);
+  box-shadow: 0 0 14px var(--rice);
+}
+
+.beat-tick {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  width: 3px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--rice);
+  opacity: .85;
+  will-change: transform, opacity;
+}
+
+#beatCombo {
+  font: 700 12px/1 var(--display);
+  letter-spacing: .08em;
+  color: var(--rice);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--seal-bright) 80%, transparent);
+  white-space: nowrap;
+}
+
+body.touch #beatHud {
+  bottom: max(10px, calc(var(--bottom) - 4px));
+  padding: 4px 10px 4px 6px;
+}
+
 #touchUI { display: none; }
 body.touch #touchUI { display: block; }
 

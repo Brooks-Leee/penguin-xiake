@@ -2,8 +2,8 @@
 /* 企鹅侠客：生成地形、池塘、小路与草/芦苇分布，并搭好树、石、竹、花、睡莲、锦鲤等布景 */
 
 const WL = 0;                                      // 水面高度
-// 地图：默认小池塘，网址带 #marsh 时进入芦苇荡 Boss 关
-const MAP = location.hash.slice(1) === 'marsh' ? 'marsh' : 'pond';
+// 地图：默认单场景「芦苇荡」（小妖试炼 + 老树心魔一镜到底），网址带 #pond 时进入小池塘
+const MAP = location.hash.slice(1) === 'pond' ? 'pond' : 'marsh';
 const WORLD = { size: 96, n: 385, half: 48, step: 0.25 };
 const POND = { x: 9, z: 4, r: 10 };
 const COVE = { x: 1, z: 12, r: 4.8 };

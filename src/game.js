@@ -28,9 +28,9 @@
   const mkProg = (vs, fs, name) => GLU.program(SH.head + DEFS + SH.common + vs, SH.head + DEFS + SH.common + fs, name);
 
   const QUAL = {
-    high: { sp: 0.042, inner: 11, outerSp: 0.084, verts: 13, maxPx: 3.7e6, dpr: 2, msaa: 4, shadow: 2048, label: '高' },
-    mid: { sp: 0.052, inner: 10, outerSp: 0.104, verts: 11, maxPx: 2.1e6, dpr: 1.5, msaa: 4, shadow: 2048, label: '中' },
-    low: { sp: 0.07, inner: 8.5, outerSp: 0.14, verts: 9, maxPx: 1.0e6, dpr: 1, msaa: 0, shadow: 1024, label: '低' },
+    high: { sp: 0.048, inner: 10.5, outerSp: 0.095, verts: 11, maxPx: 2.8e6, dpr: 1.75, msaa: 4, shadow: 1536, label: '高' },
+    mid: { sp: 0.06, inner: 9.2, outerSp: 0.12, verts: 9, maxPx: 1.6e6, dpr: 1.35, msaa: 2, shadow: 1024, label: '中' },
+    low: { sp: 0.075, inner: 8, outerSp: 0.15, verts: 7, maxPx: 0.9e6, dpr: 1, msaa: 0, shadow: 1024, label: '低' },
   };
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 无存储也能玩 */ } } };
   const params = new URLSearchParams(location.search);
@@ -343,7 +343,8 @@
       slashT: 9, slashDur: 0, combo: 0, slashQ: 0, so: 0, spinFrom: 0, hop: 0, sq: 0, sqV: 0, struck: false, jumped: false, sqT: 0, glow: 0, slashId: 0, kills: 0, slideT: 0, slideCD: 0, pitch: 0, roll: 0, bob: 0, headYaw: 0, headPitch: 0, blink: 1, blinkT: 2, lookT: 3, look: 0,
       flipL: 0.2, flipR: 0.2, swingL: 0, swingR: 0, wet: 0, lastA: 0, hatTilt: 0, wasSwim: 0, wadeT: 0, bobT: 0,
       hp: 100, guard: false, gPrev: false, gLast: -9, parryWin: 0, guardAmt: 0, parryFx: 0, iframe: 0, hurtT: 0, dead: false, deadT: 0, streak: 0, streakT: -9, stagger: 0,
-      chg: 0, charging: false, chgFull: false, chgAcc: 0, chgStamp: 0, atkT: 0, slamPow: 0, slamE0: 0 };
+      chg: 0, charging: false, chgFull: false, chgAcc: 0, chgStamp: 0, atkT: 0, slamPow: 0, slamE0: 0,
+      beatHit: false, beatCombo: 0, beatMiss: 0, beatFxT: 0, musicEnergy: 0 };
     const cam = { yaw: W.camYaw, yawT: W.camYaw, pitch: W.camPitch || 0.84, dist: W.camDist || 19, distT: W.camDist || 19, x: P.x, y: P.y, z: P.z, shake: 0, fy: 0.5 };
     const keys = {}, act = { slash: false, slide: false }, joy = { x: 0, y: 0, guard: false, atk: false }, ms = { guard: false, atk: false };
     let T = 0;
@@ -400,6 +401,19 @@
       P.so = moveAngle(m, 0); P.lastA = swordAngle();
       P.sqV -= 1.4;   // 蓄力先压扁
       if (P.mode === 1) { P.mode = 0; }
+      // 音乐律动判定：踩在拍点上出剑触发「合拍」，叠加连击与配乐能量
+      const bt = Sound.beat();
+      P.musicEnergy = Math.min(1, P.musicEnergy + 0.18);
+      if (bt.onBeat) {
+        P.beatHit = true; P.beatCombo++; P.beatMiss = 0; P.beatFxT = 0.22;
+        P.musicEnergy = Math.min(1, P.musicEnergy + 0.28);
+        const gx = P.x + Math.sin(P.face) * 0.9, gz = P.z + Math.cos(P.face) * 0.9, gy = P.y + P.hop + 0.85;
+        emit({ x: gx, y: gy, z: gz, life: 0.18, size: bt.perfect ? 0.85 : 0.62, r: 2.0, g: 1.7, b: 1.05, a: 1.25, type: 9, grav: 0, drag: 0, rot: rnd(0, 0.5) });
+        Sound.play('beatHit', P.x, P.z, bt.perfect ? 1.05 : 0.8, P.beatCombo);
+      } else {
+        P.beatHit = false;
+        if (++P.beatMiss >= 2) P.beatCombo = 0;
+      }
     }
     function strike(m) {
       // 出剑瞬间：前冲、震屏、剑风
@@ -456,14 +470,21 @@
         const fa = Math.atan2(dz, -dx);
         if (inSweep(fa, a0, a1, 0.25)) cutFlower(f, dx, dz);
       }
+      const bMul = P.beatHit ? 1.5 : 1;
       if (!m.slam && Boss && Boss.hittable()) {
         const dx = bossB.x - P.x, dz = bossB.z - P.z, d = Math.hypot(dx, dz);
-        if (d < 2.55 && (d < 0.9 || inSweep(Math.atan2(dz, -dx), a0, a1, 0.5))) Boss.takeHit(P.combo === 2 ? 4.5 : 4, P.x, P.z, P.slashId, 'slash');
+        if (d < 2.55 && (d < 0.9 || inSweep(Math.atan2(dz, -dx), a0, a1, 0.5))) {
+          Boss.takeHit((P.combo === 2 ? 4.5 : 4) * bMul, P.x, P.z, P.slashId, 'slash');
+          if (P.beatHit) { pop(P.beatCombo > 1 ? '合拍 ×' + P.beatCombo : '合拍！', bossB.x, bossB.y + 1.8, bossB.z, 'perfect'); P.beatHit = false; }
+        }
       }
       if (!m.slam) for (const e of foes) {
         if (e.hp <= 0 || e.pop < 1) continue;
         const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz);
-        if (d < 2.1 && (d < 0.45 || inSweep(Math.atan2(dz, -dx), a0, a1, 0.45))) hitFoe(e, 1, dx / (d || 1), dz / (d || 1), 4.5, 2.6, P.slashId);
+        if (d < 2.1 && (d < 0.45 || inSweep(Math.atan2(dz, -dx), a0, a1, 0.45))) {
+          hitFoe(e, P.beatHit ? 1.5 : 1, dx / (d || 1), dz / (d || 1), 4.5, 2.6, P.slashId);
+          if (P.beatHit) { pop(P.beatCombo > 1 ? '合拍 ×' + P.beatCombo : '合拍！', e.x, W.heightAt(e.x, e.z) + 1.1, e.z, 'perfect'); P.beatHit = false; }
+        }
       }
       for (const d of W.dandelions) {
         if (d.blown > 0.5) continue;
@@ -501,8 +522,13 @@
       for (const f of W.flowers) { if (T - f.cutT < 20) continue; const dx = f.x - x, dz = f.z - z, d = Math.hypot(dx, dz); if (d < 1.5) cutFlower(f, dx / (d || 1), dz / (d || 1)); }
       for (const l of W.lilies) { const dx = l.x - x, dz = l.z - z, d = Math.hypot(dx, dz); if (d < 3) { l.vx += (dx / (d || 1)) * 3; l.vz += (dz / (d || 1)) * 3; l.vr += rnd(-3, 3); } }
       for (const f of W.flies) if (Math.hypot(f.x - x, f.z - z) < 8) f.flee = 3;
-      for (const e of foes) if (e.hp > 0 && e.pop >= 1) { const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz); if (d < 2.4 + pw) hitFoe(e, 2, dx / (d || 1), dz / (d || 1), 7, 4.2, P.slashId); }
-      if (Boss && Boss.hittable() && Math.hypot(bossB.x - x, bossB.z - z) < 2.6 + 0.8 * pw) Boss.takeHit(9 + 6 * pw, x, z, P.slashId, 'slam');
+      const sMul = P.beatHit ? 1.45 : 1;
+      for (const e of foes) if (e.hp > 0 && e.pop >= 1) { const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz); if (d < 2.4 + pw) hitFoe(e, 2 * sMul, dx / (d || 1), dz / (d || 1), 7, 4.2, P.slashId); }
+      if (Boss && Boss.hittable() && Math.hypot(bossB.x - x, bossB.z - z) < 2.6 + 0.8 * pw) {
+        Boss.takeHit((9 + 6 * pw) * sMul, x, z, P.slashId, 'slam');
+        if (P.beatHit) pop('重拍斩！', bossB.x, bossB.y + 2.0, bossB.z, 'perfect');
+      }
+      P.beatHit = false;
     }
     function updateWaves(dt) {
       for (let i = waves.length - 1; i >= 0; i--) {
@@ -743,8 +769,11 @@
       emit({ x, y, z, life: 0.24, size: 1.3, r: 2.6, g: 2.2, b: 1.5, a: 2.4, type: 7, grav: 0, drag: 0, rot: rnd(0, 0.6) });
       waves.push({ x, z, y, r: 0.1, t: 0, ph: 0, k: 1, id: -2, tint: 2, sp: 0.7, deco: true }, { x: P.x, z: P.z, r: 0.2, t: 0, ph: 0, k: 0.6, id: -2, tint: 2, sp: 0.8 });
       if (W.heightAt(P.x, P.z) < WL - 0.02) { drop(P.x, P.z, 0.7, -0.22); splash(x, z, 10, 0.8); } else stamp(P.x, P.z, 1.8, 3, 0, 0, 12, 0);
+      const onBeat = Sound.beat().onBeat;
+      P.musicEnergy = 1;
+      if (onBeat) { P.beatCombo++; P.beatFxT = 0.3; Sound.play('beatParry', x, z, 1.05); if (Boss && bossB) bossB.post = Math.min(100, bossB.post + 14); }
       Sound.play('parry', x, z, 1, P.streak - 1);
-      pop(P.streak > 1 ? '完美格挡 ×' + P.streak : '完美格挡', x, y + 0.9, z, 'perfect');
+      pop(onBeat ? (P.streak > 1 ? '合拍弹反 ×' + P.streak : '合拍弹反！') : (P.streak > 1 ? '完美格挡 ×' + P.streak : '完美格挡'), x, y + 0.9, z, 'perfect');
     }
     function blockHit(o, nx, nz) {
       // 普通格挡：挡住了，但被震得往后滑，掉一点血
@@ -1062,9 +1091,11 @@
       }
       const g = W.heightAt(P.x, P.z), wet = g < WL - 0.01;
       Sound.listener(cam.x, cam.z, Math.cos(cam.yaw), -Math.sin(cam.yaw));
+      P.musicEnergy = Math.max(0, P.musicEnergy - dt * 0.22);
+      P.beatFxT = Math.max(0, P.beatFxT - dt);
       Sound.update({ wind: F.wind[2], rain: F.rain, water: snd.water, grass: W.grassAt(P.x, P.z), marsh: !!W.marsh, speed: P.speed,
         wade: wet && P.mode === 0 && P.swim < 0.5 ? 1 : 0, swim: P.swim, slide: P.mode === 1 ? clamp(Math.hypot(P.vx, P.vz) / 6, 0, 1) : 0, slideWet: wet, dusk: F.warm,
-        fight: Boss && Boss.engaged() ? (bossB.p2 ? 2 : 1) : 0, charge: P.charging ? 0.15 + 0.85 * smoothstep(0, CHG.full, P.chg) : 0 });
+        fight: Boss && Boss.engaged() ? (bossB.p2 ? 2 : 1) : 0, charge: P.charging ? 0.15 + 0.85 * smoothstep(0, CHG.full, P.chg) : 0, energy: P.musicEnergy });
     }
 
     let petalAcc = 0, rainAcc = 0, fluffAcc = 0;
@@ -1647,8 +1678,18 @@
       b: $('bossHud'), bHp: $('bHp'), bLag: $('bLag'), bPost: $('bPost'),
       bHealth: $('bHealth'), bStance: $('bStance'), bState: $('bState'),
       p: $('pHud'), pHp: $('pHp'), pLag: $('pLag'), pHealth: $('pHealth'), route: $('routeHint'),
-      bOn: false, pOn: false, bl: 1, pl: 1, bv: '', pv: '',
+      beat: $('beatHud'), bStyle: $('beatStyle'), bCore: $('beatCore'), bL: $('beatL'), bR: $('beatR'), bCombo: $('beatCombo'),
+      bOn: false, pOn: false, bl: 1, pl: 1, bv: '', pv: '', bs: '', bc: -1,
     };
+    if (hud.bStyle) {
+      hud.bStyle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (Boss && Boss.engaged()) { toast('心魔战中锁定摇滚鼓点！', 1.8); return; }
+        const next = Sound.style === 'funk' ? 'reggae' : 'funk';
+        Sound.setStyle(next);
+        toast(next === 'funk' ? '切换律动：Funk 108 BPM' : '切换律动：Reggae 72 BPM', 2);
+      });
+    }
     function updateHud(dt) {
       if (ui.bannerT > 0) { ui.bannerT -= dt; if (ui.bannerT <= 0) $('banner').classList.remove('on'); }
       const bOn = !!Boss && Boss.showBar();
@@ -1692,6 +1733,24 @@
           hud.pLag.style.transform = 'scaleX(' + hud.pl + ')';
           hud.p.classList.toggle('low', f < 0.3);
           hud.pHealth.setAttribute('aria-valuenow', String(Math.round(f * 100)));
+        }
+      }
+      if (hud.beat) {
+        const bt = Sound.beat();
+        const prog = 1 - bt.phase; // 1 -> 0 向中间收拢
+        const off = (prog * 44).toFixed(1);
+        const op = (0.2 + 0.8 * (1 - prog)).toFixed(2);
+        hud.bL.style.transform = 'translateX(' + (46 - prog * 44).toFixed(1) + 'px)';
+        hud.bR.style.transform = 'translateX(' + (46 + prog * 44).toFixed(1) + 'px)';
+        hud.bL.style.opacity = hud.bR.style.opacity = op;
+        const sc = (1 + bt.pulse * 0.42 + (P.beatFxT > 0 ? 0.25 : 0)).toFixed(2);
+        hud.bCore.style.transform = 'rotate(45deg) scale(' + sc + ')';
+        hud.beat.classList.toggle('hit', P.beatFxT > 0);
+        if (bt.label !== hud.bs) { hud.bs = bt.label; hud.bStyle.textContent = bt.label; }
+        if (P.beatCombo !== hud.bc) {
+          hud.bc = P.beatCombo;
+          hud.bCombo.hidden = P.beatCombo < 2;
+          if (P.beatCombo >= 2) hud.bCombo.textContent = '合拍 ×' + P.beatCombo;
         }
       }
     }
@@ -1878,8 +1937,6 @@
       if (fpsT > 0.5) { $('fps').textContent = Math.round(fpsN / fpsT) + ' 帧/秒 · ' + SC.w + '×' + SC.h; fpsT = 0; fpsN = 0; }
       requestAnimationFrame(frame);
     }
-    // 芦苇荡的老树是 GLB 模型，种在树脚下那汪水里
-    if (W.treeModel) { const m = W.treeModel; addModel(m.src, { x: m.x, z: m.z, y: m.y, scale: m.scale, rotationY: m.rot, tint: m.tint }).catch((e) => console.warn('老树模型没加载上', e)); }
     finishModelSetup(addModel);
     requestAnimationFrame(frame);
   }
