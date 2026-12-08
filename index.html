@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>企鹅侠客 · 小池塘</title>
-<meta name="claude:search" content="一款俯视角移轴微缩风格的 WebGL 小游戏。玩家操控一只戴斗笠、背长剑的企鹅侠客，在草地上走动、挥剑割草、肚皮滑行，在池塘里游泳激起涟漪，惊动锦鲤、睡莲和蝴蝶。草地里有狗尾巴草、蒲公英、蘑菇和灌木，挥剑有三段连招，第三招跳起滞空蓄力再砸地。草丛里还有会蹦着追人的蘑菇小妖。画面像一张微缩模型照片，上下虚化、中间清晰。">
+<meta name="claude:search" content="一款俯视角移轴微缩风格的 WebGL 小游戏。玩家操控一只戴斗笠、背长剑的企鹅侠客，在草地上走动、挥剑割草、肚皮滑行，在池塘里游泳激起涟漪，惊动锦鲤、睡莲和蝴蝶。草地里有狗尾巴草、蒲公英、蘑菇和灌木，挥剑有三段连招，第三招跳起滞空蓄力再砸地。草丛里还有会蹦着追人的蘑菇小妖。第二张地图芦苇荡：夕阳下大片被风吹斜的芦苇泡在浅水里，一条小径通向一棵大树，树下坐着黑化的自己「心魔」，出招前地上亮起红色范围，可以格挡，卡准时机是完美格挡。声音全部由代码现场合成。画面像一张微缩模型照片，上下虚化、中间清晰。">
 <style>
 /* VOICE: 安静、微缩、手作感，像在看一张模型照片
    IDEA: 俯拍的微缩沙盘，画面本身就是全部
@@ -42,6 +42,7 @@ body.rot #app{width:var(--vh);height:var(--vw);transform-origin:0 0;transform:tr
 kbd{display:inline-block;min-width:1.7em;padding:0 5px;margin-right:4px;border:1px solid rgba(255,255,255,.16);border-bottom-width:2px;border-radius:5px;color:var(--ink);font:12px/1.5 inherit;text-align:center}
 #toast{position:fixed;left:50%;top:max(70px,calc(env(safe-area-inset-top) + 60px));transform:translate(-50%,-8px);padding:8px 16px;opacity:0;transition:opacity .4s ease,transform .4s ease;pointer-events:none;white-space:nowrap;font-size:13.5px}
 #toast.on{opacity:1;transform:translate(-50%,0)}
+body.boss #toast{top:max(104px,calc(env(safe-area-inset-top) + 92px))}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 45%,#2c3d33,#141c19);color:var(--dim);font-size:15px;letter-spacing:.08em;transition:opacity .6s ease}
 #load.gone{opacity:0;pointer-events:none}
 #load.err{color:#ffd9c2;padding:24px;text-align:center;letter-spacing:0}
@@ -53,11 +54,43 @@ body.touch #help{display:none}
 .tbtn{position:fixed;width:72px;height:72px;border-radius:50%;color:var(--ink);font:600 18px/1 inherit;cursor:pointer;touch-action:none}
 #bSlash{right:max(24px,env(safe-area-inset-right));bottom:max(30px,env(safe-area-inset-bottom));width:84px;height:84px;font-size:22px}
 #bSlide{right:max(118px,calc(env(safe-area-inset-right) + 100px));bottom:max(24px,env(safe-area-inset-bottom))}
-#bRotL,#bRotR{width:48px;height:48px;font-size:16px;bottom:max(128px,calc(env(safe-area-inset-bottom) + 110px))}
+#bRotL,#bRotR{width:48px;height:48px;font-size:16px;bottom:max(196px,calc(env(safe-area-inset-bottom) + 180px))}
 #bRotL{right:max(84px,calc(env(safe-area-inset-right) + 70px))}
 #bRotR{right:max(26px,env(safe-area-inset-right))}
+/* 心魔战：顶上一条血条 + 架势条，底下一条自己的气血；飘字与横幅 */
+#bossHud{position:fixed;left:50%;top:max(16px,env(safe-area-inset-top));width:min(460px,calc(100vw - 300px));min-width:220px;transform:translate(-50%,-10px);padding:8px 14px 10px;opacity:0;transition:opacity .4s ease,transform .4s ease;pointer-events:none}
+#bossHud.on{opacity:1;transform:translate(-50%,0)}
+#bossHud .bn{display:flex;align-items:baseline;justify-content:center;gap:10px;margin-bottom:6px}
+#bossHud .bn b{font-size:15px;font-weight:600;letter-spacing:.3em;color:#f6e7da}
+#bossHud .bn span{font-size:12px;color:var(--dim)}
+.bar{position:relative;height:7px;border-radius:4px;background:rgba(0,0,0,.35);overflow:hidden}
+.bar i{position:absolute;inset:0;transform-origin:left center;border-radius:4px;transition:none}
+#bLag,#pLag{background:rgba(255,236,200,.55)}
+#bHp{background:linear-gradient(90deg,#8e1222,#d8433a);box-shadow:0 0 10px rgba(220,60,50,.45)}
+#bossHud.rage #bHp{background:linear-gradient(90deg,#a00f22,#ff5340)}
+.post{height:4px;margin:6px auto 0;width:62%;background:rgba(0,0,0,.28)}
+#bPost{transform-origin:center;background:linear-gradient(90deg,#e5a040,#ffe1a0,#e5a040)}
+#bossHud.hot #bPost{animation:hot .35s ease-in-out infinite alternate}
+@keyframes hot{to{filter:brightness(1.5);box-shadow:0 0 10px rgba(255,200,110,.8)}}
+#pHud{position:fixed;left:max(16px,env(safe-area-inset-left));top:calc(max(14px,env(safe-area-inset-top)) + 50px);width:min(230px,38vw);transform:translateY(-8px);padding:7px 12px;display:flex;align-items:center;gap:10px;opacity:0;transition:opacity .4s ease,transform .4s ease;pointer-events:none;font-size:12px;color:var(--dim)}
+#pHud.on{opacity:1;transform:none}
+#pHud .bar{flex:1}
+#pHp{background:linear-gradient(90deg,#c9a254,#f2dd9c)}
+#pHud.low #pHp{background:linear-gradient(90deg,#a3242a,#e0574a)}
+#pops{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.pop{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font-weight:600;letter-spacing:.18em;animation:pop 1.2s cubic-bezier(.2,.8,.3,1) forwards}
+.pop.perfect{font-size:22px;color:#ffe9b0;text-shadow:0 0 12px rgba(255,200,90,.8),0 0 2px rgba(120,70,0,.6)}
+.pop.dim{font-size:14px;color:rgba(242,239,230,.85);text-shadow:0 1px 6px rgba(0,0,0,.5)}
+.pop.break{font-size:26px;color:#ffd1a8;text-shadow:0 0 14px rgba(255,90,60,.85)}
+.pop.danger{font-size:34px;color:#ff4a3d;text-shadow:0 0 16px rgba(255,40,30,.9);animation-duration:1.1s}
+@keyframes pop{0%{opacity:0;transform:translate(-50%,-50%) scale(1.7)}12%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-180%) scale(.96)}}
+#banner{position:fixed;left:50%;top:27%;transform:translate(-50%,-50%) scale(.96);display:grid;justify-items:center;gap:8px;opacity:0;transition:opacity .6s ease,transform .8s ease;pointer-events:none;text-align:center}
+#banner.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#banner b{font-size:clamp(28px,5vw,44px);font-weight:600;letter-spacing:.5em;padding-left:.5em;color:#fff2dc;text-shadow:0 0 24px rgba(255,170,90,.55),0 2px 12px rgba(0,0,0,.45)}
+#banner span{font-size:14px;letter-spacing:.2em;color:rgba(242,239,230,.75);text-shadow:0 1px 8px rgba(0,0,0,.5)}
+#bGuard{right:max(118px,calc(env(safe-area-inset-right) + 100px));bottom:max(110px,calc(env(safe-area-inset-bottom) + 96px));width:64px;height:64px}
 @media (max-width:600px){#title span{display:none}#title b{font-size:15px}}
-@media (prefers-reduced-motion:reduce){#toast,#load,#panel{transition:none}}
+@media (prefers-reduced-motion:reduce){#toast,#load,#panel,#bossHud,#pHud,#banner{transition:none}.pop{animation-duration:.01s}}
 </style>
 </head>
 <body>
@@ -71,19 +104,26 @@ body.touch #help{display:none}
   <label for="sSat">色彩浓度<input id="sSat" type="range" min="0.7" max="1.7" step="0.01"></label>
   <label for="sTime">时辰<input id="sTime" type="range" min="0" max="1" step="0.005"></label>
   <label for="sWind">风<input id="sWind" type="range" min="0" max="2" step="0.01"></label>
+  <div class="row"><span>地图</span><div class="seg"><button data-map="pond">小池塘</button><button data-map="marsh">芦苇荡</button></div></div>
   <div class="row"><span>画质</span><div class="seg"><button data-q="low">低</button><button data-q="mid">中</button><button data-q="high">高</button></div></div>
-  <div class="row"><label class="tog" for="sRain"><input id="sRain" type="checkbox">下雨</label><button id="reset">恢复默认</button></div>
+  <label for="sVol">音量<input id="sVol" type="range" min="0" max="1" step="0.01"></label>
+  <div class="row"><label class="tog" for="sRain"><input id="sRain" type="checkbox">下雨</label><label class="tog" for="sMusic"><input id="sMusic" type="checkbox">配乐</label><button id="reset">恢复默认</button></div>
   <div id="fps"></div>
 </aside>
 <div id="help" class="glass">
-  <span><kbd>WASD</kbd>走</span><span><kbd>Shift</kbd>跑</span><span><kbd>空格</kbd>挥剑，连按三连招</span><span><kbd>K</kbd>肚皮滑行</span>
-  <span><kbd>Q</kbd><kbd>E</kbd>转视角</span><span><kbd>滚轮</kbd>远近</span><span><kbd>R</kbd>下雨</span><span>点水面起涟漪，拖动转镜头</span>
+  <span><kbd>WASD</kbd>走</span><span><kbd>Shift</kbd>跑</span><span><kbd>空格</kbd>挥剑，连按三连招</span><span><kbd>K</kbd>肚皮滑行</span><span><kbd>L</kbd>或右键 按住格挡</span>
+  <span><kbd>Q</kbd><kbd>E</kbd>转视角</span><span><kbd>滚轮</kbd>远近</span><span><kbd>R</kbd>下雨</span><span><kbd>M</kbd>静音</span><span>点水面起涟漪，拖动转镜头</span>
 </div>
 <div id="toast" class="glass" role="status"></div>
+<div id="bossHud" class="glass" aria-hidden="true"><div class="bn"><b>心魔</b><span>黑化的企鹅侠客</span></div><div class="bar"><i id="bLag"></i><i id="bHp"></i></div><div class="bar post"><i id="bPost"></i></div></div>
+<div id="pHud" class="glass" aria-hidden="true"><span>气血</span><div class="bar"><i id="pLag"></i><i id="pHp"></i></div></div>
+<div id="pops" aria-hidden="true"></div>
+<div id="banner" role="status"><b></b><span></span></div>
 <div id="touchUI">
   <div id="stick" class="glass"><div id="knob"></div></div>
   <button id="bSlash" class="glass tbtn" aria-label="挥剑">剑</button>
   <button id="bSlide" class="glass tbtn" aria-label="肚皮滑行">滑</button>
+  <button id="bGuard" class="glass tbtn" aria-label="按住格挡">挡</button>
   <button id="bRotL" class="glass tbtn" aria-label="向左转视角">⟲</button>
   <button id="bRotR" class="glass tbtn" aria-label="向右转视角">⟳</button>
 </div>
@@ -93,6 +133,9 @@ body.touch #help{display:none}
 <script src="src/shaders.js"></script>
 <script src="src/world.js"></script>
 <script src="src/glb.js"></script>
+<script src="src/marsh.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/boss.js"></script>
 <script src="src/game.js"></script>
 </body>
 </html>

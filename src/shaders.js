@@ -53,7 +53,11 @@ vec4 worldAt(vec2 xz){ vec2 uv=((xz+WS*0.5)/WS*(WN-1.0)+0.5)/WN; return textureL
 // 云影：大块阴影顺风慢慢飘过草地，算进直射光里
 float cloudAt(vec2 xz){
   float n=textureLod(uNoise,xz*0.0105+vec2(0.37,0.11)-uWind.xy*uTime*0.005,0.0).r;
+#ifdef MARSH
+  return 1.0-0.18*smoothstep(0.52,0.72,n)*(1.0-uRain*0.8);
+#else
   return 1.0-0.4*smoothstep(0.52,0.72,n)*(1.0-uRain*0.8);
+#endif
 }
 float shadowAt(vec3 wp,float bias){
   float cs=cloudAt(wp.xz);
@@ -66,7 +70,14 @@ float shadowAt(vec3 wp,float bias){
   return s*0.25*cs;
 }
 vec3 hemi(vec3 n){ return mix(uGndCol,uSkyCol,clamp(n.y*0.5+0.5,0.0,1.0)); }
+#ifdef MARSH
+// 芦苇荡：夕照里一层金色的薄雾，越远越淡进天光
+vec3 applyFog(vec3 c,vec3 wp){ float d=length(wp-uCamPos); float f=1.0-exp(-max(d-24.0,0.0)*0.028); return mix(c,uFogCol,f*0.62); }
+#define TRC vec3(1.25,0.95,0.42)
+#else
 vec3 applyFog(vec3 c,vec3 wp){ float d=length(wp-uCamPos); float f=1.0-exp(-max(d-24.0,0.0)*0.03); return mix(c,uFogCol,f*0.55); }
+#define TRC vec3(0.72,1.1,0.5)
+#endif
 float uwA(float y){ return clamp((WL-y)*0.5,0.0,1.0); }
 uint pcg(uint v){ uint s=v*747796405u+2891336453u; uint w=((s>>((s>>28u)+4u))^s)*277803737u; return (w>>22u)^w; }
 vec4 hash4(ivec2 c,uint salt){
@@ -114,7 +125,11 @@ vec3 grassTint(vec2 p,out float hm){
   float n2=textureLod(uNoise,p*0.071+vec2(0.63,0.41),0.0).b;
   float n3=textureLod(uNoise,p*0.23+vec2(0.11,0.77),0.0).r;
   float n4=textureLod(uNoise,p*0.0093+vec2(0.83,0.59),0.0).r;
+#ifdef MARSH
+  vec3 lush=vec3(0.12,0.12,0.035), fresh=vec3(0.19,0.165,0.05), dry=vec3(0.3,0.22,0.075), cool=vec3(0.085,0.09,0.035);
+#else
   vec3 lush=vec3(0.036,0.125,0.03), fresh=vec3(0.082,0.18,0.038), dry=vec3(0.2,0.19,0.075), cool=vec3(0.026,0.1,0.058);
+#endif
   vec3 c=mix(lush,fresh,smoothstep(0.3,0.72,n1*0.75+n4*0.25));
   c=mix(c,cool,smoothstep(0.5,0.78,1.0-n2)*0.5);
   c=mix(c,dry,smoothstep(0.62,0.82,n2*0.5+n3*0.38+n4*0.18)*0.55);
@@ -145,9 +160,15 @@ void main(){
   float y=vWP.y;
   float n1=texture(uNoise,vWP.xz*0.07).r, n2=texture(uNoise,vWP.xz*0.45).g, n3=texture(uNoise,vWP.xz*1.7).b;
   float hmT; vec3 gt=grassTint(vWP.xz,hmT);
+#ifdef MARSH
+  vec3 soil=mix(mix(vec3(0.07,0.055,0.03),vec3(0.1,0.08,0.045),n1)*(0.85+0.3*n3),gt*vec3(0.55,0.55,0.45)*(0.85+0.3*n3),smoothstep(0.1,0.5,w.g));
+  vec3 dirt=mix(vec3(0.17,0.125,0.072),vec3(0.23,0.17,0.1),n2)*(0.85+0.3*n3);
+  vec3 sand=soil;
+#else
   vec3 soil=mix(mix(vec3(0.045,0.04,0.02),vec3(0.06,0.05,0.026),n1),gt*vec3(0.5,0.56,0.45)*(0.85+0.3*n3),smoothstep(0.1,0.5,w.g));
   vec3 dirt=mix(vec3(0.13,0.085,0.048),vec3(0.19,0.135,0.078),n2)*(0.85+0.3*n3);
   vec3 sand=mix(vec3(0.26,0.2,0.12),vec3(0.34,0.27,0.17),n2)*(0.9+0.2*n3);
+#endif
   float pe=texture(uNoise,vWP.xz*0.13+vec2(0.21,0.66)).g;
   float pb=smoothstep(0.22,0.62,w.b-(pe-0.5)*0.5+(n2-0.5)*0.16)*(1.0-smoothstep(0.12,0.45,w.g)*0.75);
   vec3 c=mix(soil,dirt,pb);
@@ -173,7 +194,11 @@ void main(){
   // 湿沙与水下河床
   float dep=max(WL-y,0.0);
   c*=mix(1.0,0.55,smoothstep(0.14,0.0,y));
+#ifdef MARSH
+  vec3 bed=mix(vec3(0.13,0.1,0.058),vec3(0.05,0.05,0.025),smoothstep(0.08,0.45,dep)*(0.5+n1));
+#else
   vec3 bed=mix(vec3(0.2,0.17,0.09),vec3(0.07,0.1,0.04),smoothstep(0.15,0.9,dep)*(0.5+n1));
+#endif
   c=mix(c,bed,smoothstep(0.0,0.3,dep));
   vec3 V=normalize(uCamPos-vWP);
   float sh=shadowAt(vWP+N*0.03,0.002);
@@ -250,15 +275,25 @@ void main(){
   float hgt=min(mix(0.29,0.66,r2.z)*hm,1.0)*(1.0-smoothstep(0.0,0.55,w.b)*0.6);
   hgt*=mix(1.0,(0.75+0.5*cr.z)*(1.08-0.4*cdn*cdn),cl);
   float wid=mix(0.03,0.05,r2.w)*uWidthMul;
+#ifdef MARSH
+  if(reed){ hgt=mix(1.05,1.85,r2.z)*(0.85+0.3*cr.z)*(0.75+0.25*smoothstep(0.0,0.5,w.a)); wid=0.032*uWidthMul; }
+  float rl=reed?0.35:1.0, rk=0.55;
+#else
   if(reed){ hgt=mix(0.75,1.3,r2.z); wid=0.028*uWidthMul; }
+  float rl=1.0, rk=1.25;
+#endif
   float cut, gust;
-  vec2 b=bendAt(pos,w.r,r1.w,cut,gust)*(reed?1.25:1.0);
+  vec2 b=bendAt(pos,w.r,r1.w,cut,gust)*(reed?rk:1.0);
   float Ld=length(b);
   // 叶面朝外，整丛像炸开的一蓬；路边的草往路上倒
   float th=mix(r1.w*TAU,atan(fromC.y,fromC.x)+1.5708+(r1.w-0.5)*1.3,cl);
   // 没风时叶子也自带弧度，往一侧弯下去
-  b+=vec2(cos(th*1.7+1.3),sin(th*1.7+1.3))*(0.32+0.42*r2.y)*(1.0-cl*0.45);
-  b+=fromC/CLUMP*(0.32+0.45*r2.y)*cl;
+  b+=vec2(cos(th*1.7+1.3),sin(th*1.7+1.3))*(0.32+0.42*r2.y)*(1.0-cl*0.45)*rl;
+  b+=fromC/CLUMP*(0.32+0.45*r2.y)*cl*rl;
+#ifdef MARSH
+  // 常年顺着风斜着长，整片苇海朝一个方向倒
+  if(reed) b+=uWind.xy*(0.18+0.14*r2.y);
+#endif
   if(w.b>0.002&&w.b<0.9){
     float e=0.25;
     vec2 gb=vec2(worldAt(pos+vec2(e,0.0)).b-worldAt(pos-vec2(e,0.0)).b,worldAt(pos+vec2(0.0,e)).b-worldAt(pos-vec2(0.0,e)).b);
@@ -280,7 +315,15 @@ void main(){
   tip=mix(tip,vec3(0.36,0.31,0.12),step(0.955,fract(r2.w*13.7))*0.85);
   tip=mix(tip,tip*vec3(1.06,1.04,0.9),smoothstep(0.55,0.9,hgt));
   vec3 base=tint*vec3(0.2,0.24,0.18);
+#ifdef MARSH
+  if(reed){
+    float rn=textureLod(uNoise,pos*0.031+vec2(0.2,0.7),0.0).r;
+    tip=mix(vec3(0.38,0.28,0.095),vec3(0.2,0.2,0.065),smoothstep(0.35,0.75,rn)*0.7)*(0.78+0.44*r1.y);
+    base=vec3(0.06,0.05,0.022);
+  }
+#else
   if(reed){ tip=vec3(0.15,0.25,0.055)*(0.8+0.4*r1.y); base=vec3(0.022,0.045,0.018); }
+#endif
   // 被踩倒的草整片躺平，根部不再被遮挡，看上去是一条偏亮的倒伏带
   float fl=smoothstep(0.85,1.45,Ld);
   base=mix(base,tip*0.6,fl); tip*=1.0+fl*0.12;
@@ -341,7 +384,7 @@ void main(){
   float th=dot(T,H);
   float sp=pow(sqrt(max(1.0-th*th,0.0)),64.0)*(0.07+0.18*vGust+uRain*0.35)*smoothstep(0.25,1.0,t)*clamp(dot(Nu,L)*0.5+0.6,0.0,1.0);
   sp+=pow(max(dot(Nu,H),0.0),28.0)*uRain*0.4*t;
-  vec3 col=alb*(uSunCol*(ndl+tr*vec3(0.72,1.1,0.5)*(0.9+0.9*tr*t))*sh+hemi(Nu)*ao)+uSunCol*mix(vec3(0.9,0.95,0.8),alb*5.0,0.35)*sp*sh;
+  vec3 col=alb*(uSunCol*(ndl+tr*TRC*(0.9+0.9*tr*t))*sh+hemi(Nu)*ao)+uSunCol*mix(vec3(0.9,0.95,0.8),alb*5.0,0.35)*sp*sh;
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
 }
 `;
@@ -416,7 +459,12 @@ void main(){
   vec4 w=worldAt(pos);
   float cut, gust; vec2 b=bendAt(pos,w.r,sd,cut,gust);
   b+=uWind.xy*uWind.z*0.24*sin(uTime*1.2+sd*TAU+dot(pos,uWind.xy)*0.35);
+#ifdef MARSH
+  b*=fox?1.1:0.6;
+  if(!fox) b+=uWind.xy*(0.18+0.12*fract(sd*5.3));
+#else
   b*=fox?1.1:1.3;
+#endif
   float la=sd*TAU*3.7; b+=vec2(cos(la),sin(la))*(0.05+0.12*fract(sd*17.0));
   float L=length(b); vec2 bd=b/max(L,1e-4);
   float phi=min(L,1.5)*0.9;
@@ -472,11 +520,24 @@ void main(){
     stem=vInfo.w>1.5?mix(vec3(0.04,0.1,0.02),vec3(0.12,0.24,0.04),t):mix(vec3(0.05,0.11,0.022),vec3(0.14,0.25,0.045),t);
     plC=mix(vec3(0.26,0.33,0.08),vec3(0.52,0.52,0.2),fluff*0.5+smoothstep(0.75,1.0,t)*0.5);
   }
+#ifdef MARSH
+  // 夕照下的芦苇：杆子是麦秆色，穗头是带点粉的米白，逆光时整串发亮
+  if(uKind==0){
+    stem=vInfo.w>1.5?mix(vec3(0.07,0.065,0.025),vec3(0.3,0.24,0.08),t):mix(vec3(0.09,0.075,0.03),vec3(0.42,0.32,0.12),t);
+    plC=mix(vec3(0.3,0.22,0.15),vec3(0.62,0.5,0.36),smoothstep(0.78,1.0,t)*0.6+fluff*0.4);
+  } else {
+    stem=vInfo.w>1.5?mix(vec3(0.06,0.07,0.02),vec3(0.2,0.2,0.06),t):mix(vec3(0.07,0.08,0.025),vec3(0.24,0.22,0.07),t);
+    plC=mix(vec3(0.36,0.3,0.1),vec3(0.6,0.5,0.22),fluff*0.5+smoothstep(0.75,1.0,t)*0.5);
+  }
+  float bk=1.3;
+#else
+  float bk=0.45;
+#endif
   vec3 alb=mix(stem,plC,pl);
   float sh=shadowAt(vWP,0.004);
   float ndl=clamp(dot(N,uSunDir)*0.6+0.4,0.0,1.0);
   float back=pow(clamp(dot(-V,uSunDir)*0.5+0.5,0.0,1.0),2.0);
-  vec3 col=alb*(uSunCol*(ndl+back*(0.25+pl*0.45))*sh+hemi(N));
+  vec3 col=alb*(uSunCol*(ndl+back*(0.25+pl*bk))*sh+hemi(N));
   col*=1.0+vInfo.z*0.15;
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
 }
@@ -513,10 +574,18 @@ void main(){
   }
   vec3 N=normalize(vN); vec3 V=normalize(uCamPos-vWP); if(dot(N,V)<0.0) N=-N;
   float sh=shadowAt(vWP+N*0.06,0.004);
+#ifdef MARSH
+  float ndl=clamp(dot(N,uSunDir)*0.6+0.4,0.0,1.0);
+#else
   float ndl=clamp(dot(N,uSunDir)*0.7+0.3,0.0,1.0);
+#endif
   float rim=pow(1.0-max(dot(N,V),0.0),3.0);
   vec3 alb=vC.rgb;
   vec3 col=alb*(uSunCol*ndl*sh+hemi(N))+alb*rim*uSkyCol*0.8*step(0.45,vC.a);
+#ifdef MARSH
+  // 逆光的树冠边缘透出一圈金光
+  col+=alb*uSunCol*pow(clamp(dot(-V,uSunDir)*0.5+0.5,0.0,1.0),3.0)*rim*1.3*step(0.45,vC.a);
+#endif
   vec3 H=normalize(V+uSunDir);
   col+=uSunCol*pow(max(dot(N,H),0.0),30.0)*0.05*sh;
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
@@ -553,14 +622,16 @@ void main(){
     if(!gl_FrontFacing) alb*=0.42;
   } else if(pat==2){                // 剑身：冷色金属，刃口更亮
     alb=mix(vec3(0.5,0.56,0.62),vec3(0.95,0.97,1.0),smoothstep(0.1,0.45,abs(vL.x)+abs(vL.z)));
+  } else if(pat==3){                // 心魔的剑：乌黑剑身，刃口一线暗红
+    alb=mix(vec3(0.03,0.025,0.03),vec3(0.42,0.04,0.03),smoothstep(0.1,0.45,abs(vL.x)+abs(vL.z)));
   }
   float sh=shadowAt(vWP+N*0.02,0.0015);
   float ndl=clamp(dot(N,uSunDir)*0.75+0.25,0.0,1.0);
   float rim=pow(1.0-max(dot(N,V),0.0),3.0);
   vec3 H=normalize(V+uSunDir);
   float gl=uMat.x+uMat.w*0.5;
-  float sp=pow(max(dot(N,H),0.0),mix(16.0,90.0,gl))*gl*(pat==2?3.0:1.2);
-  vec3 em=pat==2?vec3(0.55,0.85,1.35):alb;   // 剑身蓄力时发冷蓝白光
+  float sp=pow(max(dot(N,H),0.0),mix(16.0,90.0,gl))*gl*(pat>=2?3.0:1.2);
+  vec3 em=pat==2?vec3(0.55,0.85,1.35):pat==3?vec3(2.2,0.16,0.06):alb;   // 剑身蓄力时发光：侠客冷蓝白，心魔暗红
   vec3 col=alb*(uSunCol*ndl*sh+hemi(N)*1.1)+uSunCol*sp*sh+rim*uSkyCol*0.35*(0.4+alb)+em*uMat.z;
   o=vec4(applyFog(col,vWP),uwA(vWP.y));
 }
@@ -687,7 +758,16 @@ void main(){
   vec3 col=sc.rgb*absorb+deepC*(1.0-absorb);
   vec3 R=reflect(-V,N);
   vec3 sky=mix(uFogCol*1.1,uSkyCol*1.7,clamp(R.y,0.0,1.0));
+#ifdef MARSH
+  // 浅水像一面蒙了层薄泥的镜子，朝太阳那边映出一大片金光
+  float sunSide=pow(clamp(dot(normalize(R.xz+1e-4),normalize(uSunDir.xz))*0.5+0.5,0.0,1.0),3.0);
+  // 头顶映着暮色的蓝紫，朝太阳那边是一片金
+  sky=mix(uFogCol*1.15,vec3(0.2,0.22,0.32)*(1.0-uRain*0.3),smoothstep(0.1,0.8,R.y));
+  sky=mix(sky,uFogCol*1.9,sunSide*0.75);
+  float fr=0.16+0.84*pow(1.0-max(dot(N,V),0.0),5.0);
+#else
   float fr=0.02+0.98*pow(1.0-max(dot(N,V),0.0),5.0);
+#endif
   float sh=shadowAt(vWP,0.002);
   col=mix(col,sky,fr*(0.55+0.45*sh));
   vec3 H=normalize(V+uSunDir);
@@ -695,7 +775,16 @@ void main(){
   col+=uSunCol*(pow(nh,700.0)*10.0+pow(nh,90.0)*0.3)*sh;
   float sim=simAt(p);
   float fn=texture(uNoise,p*0.6+t*0.02).g;
+#ifdef MARSH
+  // 浅水里跳动的碎金：迎着太阳的那半边更亮
+  float gA=texture(uNoise,p*0.13+vec2(t*0.011,-t*0.008)).r, gB=texture(uNoise,p*0.17-vec2(t*0.009,t*0.012)).g;
+  float glint=smoothstep(0.86,0.96,gA*0.55+gB*0.55)*(0.35+0.65*min(uWind.z,1.5));
+  float facing=pow(clamp(dot(-V,uSunDir)*0.5+0.5,0.0,1.0),2.0);
+  col+=uSunCol*glint*facing*sh*1.3;
+  float foam=smoothstep(0.012,0.0,depth-(fn-0.5)*0.02)*0.2;
+#else
   float foam=smoothstep(0.05,0.0,depth-(fn-0.5)*0.05)*0.35;
+#endif
   foam+=smoothstep(0.03,0.08,sim)*0.45*fn;
   float pd=length(p-uPlayer.xz);
   foam+=uSwim*smoothstep(0.58,0.44,pd)*smoothstep(0.3,0.44,pd)*(0.4+0.6*fn)*0.8;
@@ -742,6 +831,11 @@ void main(){
     col=mix(col,vec3(0.04),body); a=max(a,body);
   }
   else if(ty==4){ a=smoothstep(1.0,0.0,abs(q.x))*smoothstep(1.0,0.5,abs(q.y))*0.55; lit=0.0; }
+  else if(ty==7){                   // 格挡星芒：十字光 + 亮心
+    vec2 b=abs(q);
+    a=max(exp(-b.x*11.0)*exp(-b.y*1.6),exp(-b.y*11.0)*exp(-b.x*1.6))+exp(-dot(q,q)*7.0)*0.9; lit=0.0;
+  }
+  else if(ty==8){ a=pow(max(1.0-abs(q.x),0.0),2.0)*smoothstep(1.0,0.15,abs(q.y)); lit=0.0; }   // 火星：顺着飞行方向拉长
   else if(ty==6){
     float r=length(q), an=atan(q.y,q.x);
     float hair=smoothstep(0.5,1.0,0.5+0.5*cos(an*9.0))*smoothstep(1.0,0.35,r)*smoothstep(0.05,0.3,r);
@@ -772,7 +866,7 @@ void main(){
 }
 `;
 SH.arcFS = `
-in vec2 vUV; uniform float uAlpha; uniform float uShape;
+in vec2 vUV; uniform float uAlpha; uniform float uShape; uniform float uTint;   // 0 侠客冷白, 1 心魔暗红, 2 格挡金光
 out vec4 o;
 void main(){
   float x=vUV.x, y=vUV.y;
@@ -786,7 +880,57 @@ void main(){
   float streak=0.75+0.25*sin(y*52.0+x*4.0);
   float a=(body*body*0.5*streak+core*1.15)*fade*uAlpha;
   vec3 c=uShape>2.5?mix(vec3(0.75,0.7,0.55),vec3(1.25,1.22,1.12),core):mix(vec3(0.3,0.62,1.2),vec3(1.2,1.28,1.35),core);
+  if(uTint>1.5) c=mix(vec3(1.2,0.7,0.25),vec3(2.4,2.0,1.4),core);
+  else if(uTint>0.5) c=mix(vec3(0.55,0.02,0.015),vec3(1.8,0.28,0.1),core);
   o=vec4(c*a,0.0);
+}
+`;
+
+// ---------- 心魔出招前地上的红色范围：贴着地形或水面铺一张网格 ----------
+SH.zoneVS = `
+layout(location=0) in vec2 aQ;
+uniform vec4 uZ;    // 原点 x z, 朝向角, 0
+uniform vec4 uZB;   // 网格中心(横, 前), 半宽, 半长
+out vec2 vL; out vec3 vWP;
+void main(){
+  vec2 l=uZB.xy+aQ*uZB.zw;
+  float c=cos(uZ.z), s=sin(uZ.z);
+  vec2 xz=uZ.xy+vec2(c,-s)*l.x+vec2(s,c)*l.y;
+  vWP=vec3(xz.x,max(worldAt(xz).r,0.0)+0.04,xz.y); vL=l;
+  gl_Position=uVP*vec4(vWP,1.0);
+}
+`;
+SH.zoneFS = `
+in vec2 vL; in vec3 vWP;
+uniform vec4 uZK;   // 形状(0 圆, 1 扇, 2 长条), 半宽, 半径/长度, 半角
+uniform vec4 uZP;   // 进度, 透明度, 危招, 落刀闪光
+uniform float uPass; // 0 先把底色压成红, 1 再叠发光的边和推进线
+out vec4 o;
+void main(){
+  vec2 p=vL; float d, fill;
+  if(uZK.x<0.5){ float r=length(p); d=r-uZK.z; fill=r/uZK.z; }
+  else if(uZK.x<1.5){
+    float r=length(p), h=uZK.w; vec2 q=vec2(abs(p.x),p.y);
+    float side=dot(q,vec2(sin(h),cos(h)))>0.0?q.x*cos(h)-q.y*sin(h):r;
+    d=max(r-uZK.z,side); fill=r/uZK.z;
+  } else { d=max(abs(p.x)-uZK.y,max(-p.y,p.y-uZK.z)); fill=p.y/uZK.z; }
+  float aa=max(fwidth(d),0.004)*1.5;
+  float inside=1.0-smoothstep(-aa,aa,d);
+  float rim=exp(-pow(d/0.055,2.0));
+  float prog=uZP.x;
+  float done=inside*(1.0-smoothstep(prog-0.015,prog+0.015,fill));
+  float front=inside*exp(-pow((fill-prog)*16.0,2.0))*step(0.001,prog)*step(prog,0.995);
+  float pulse=0.7+0.3*sin(uTime*16.0);
+  float st=uZP.z>0.5?step(0.55,fract((vWP.x+vWP.z)*1.3-uTime*1.8))*inside:0.0;
+  if(uPass<0.5){
+    float m=clamp(inside*0.28+done*0.3+st*0.15+rim*0.4+uZP.w*inside*0.4,0.0,0.85)*uZP.y;
+    vec3 tint=uZP.z>0.5?vec3(0.75,0.12,0.16):vec3(1.0,0.26,0.2);
+    o=vec4(mix(vec3(1.0),tint,m),1.0);
+  } else {
+    float a=(rim*1.1+front*0.9*pulse+done*0.1+st*0.12+uZP.w*inside*0.9)*uZP.y;
+    vec3 c=uZP.z>0.5?vec3(1.3,0.03,0.08):vec3(1.5,0.1,0.04);
+    o=vec4(c*a,0.0);
+  }
 }
 `;
 
@@ -836,16 +980,18 @@ void main(){
 // ---------- 水波：高度场波动方程（r=高度, g=速度） ----------
 SH.simFS = `
 in vec2 vUV;
-uniform sampler2D uPrev; uniform vec2 uTx;
+uniform sampler2D uPrev; uniform vec2 uTx; uniform vec2 uShift;
 uniform vec4 uDr[24]; uniform int uDN;
 out vec4 o;
+// 水波窗口跟着企鹅滚动时，按偏移读上一帧，窗口外当作静水
+vec4 prev(vec2 uv){ uv+=uShift; return (uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0)?vec4(0.0):texture(uPrev,uv); }
 void main(){
-  vec4 c=texture(uPrev,vUV);
+  vec4 c=prev(vUV);
   float h=c.r, v=c.g;
-  float l=texture(uPrev,vUV-vec2(uTx.x,0.0)).r, r=texture(uPrev,vUV+vec2(uTx.x,0.0)).r;
-  float d=texture(uPrev,vUV-vec2(0.0,uTx.y)).r, u=texture(uPrev,vUV+vec2(0.0,uTx.y)).r;
-  float a=texture(uPrev,vUV+uTx).r, b=texture(uPrev,vUV-uTx).r;
-  float e=texture(uPrev,vUV+vec2(uTx.x,-uTx.y)).r, f=texture(uPrev,vUV+vec2(-uTx.x,uTx.y)).r;
+  float l=prev(vUV-vec2(uTx.x,0.0)).r, r=prev(vUV+vec2(uTx.x,0.0)).r;
+  float d=prev(vUV-vec2(0.0,uTx.y)).r, u=prev(vUV+vec2(0.0,uTx.y)).r;
+  float a=prev(vUV+uTx).r, b=prev(vUV-uTx).r;
+  float e=prev(vUV+vec2(uTx.x,-uTx.y)).r, f=prev(vUV+vec2(-uTx.x,uTx.y)).r;
   float lap=(l+r+d+u)*0.5+(a+b+e+f)*0.25-3.0*h;
   v+=lap*0.42;
   v*=0.992;
@@ -907,12 +1053,22 @@ SH.compFS = `
 in vec2 vUV;
 uniform sampler2D uScene; uniform sampler2D uBlur; uniform sampler2D uBloom;
 uniform vec4 uFocus; uniform vec4 uGrade;   // 饱和度, 曝光, 暗角, 颗粒
+uniform vec4 uFx; uniform vec3 uFlashC;    // 闪光, 径向冲击, 受伤红边, 褪色
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }
 void main(){
   float d=vUV.y-uFocus.x; d*=d>0.0?1.25:1.0;
   float c=smoothstep(uFocus.y,uFocus.y+uFocus.z,abs(d));
-  vec3 sharp=texture(uScene,vUV).rgb, blur=texture(uBlur,vUV).rgb;
+  vec3 sharp, blur;
+  vec2 cc=vUV-0.5;
+  if(uFx.y>0.002){
+    // 格挡那一下：从中心往外的冲击，红蓝错开
+    vec2 off=cc*uFx.y*0.022; sharp=vec3(0.0); blur=vec3(0.0);
+    for(int i=0;i<5;i++){ float k=float(i)/4.0; vec2 uv=vUV-cc*uFx.y*0.05*k;
+      sharp+=vec3(texture(uScene,uv+off).r,texture(uScene,uv).g,texture(uScene,uv-off).b);
+      blur+=texture(uBlur,uv).rgb; }
+    sharp*=0.2; blur*=0.2;
+  } else { sharp=texture(uScene,vUV).rgb; blur=texture(uBlur,vUV).rgb; }
   vec3 col=mix(sharp,blur,smoothstep(0.0,0.3,c));
   col+=texture(uBloom,vUV).rgb*0.22;
   col*=uGrade.y;
@@ -922,7 +1078,16 @@ void main(){
   col=clamp(col,0.0,1.0);
   col=mix(col,col*col*(3.0-2.0*col),0.3);
   col*=mix(vec3(1.0),vec3(1.03,1.0,0.95),smoothstep(0.4,1.0,l));
+#ifdef MARSH
+  col*=mix(vec3(1.0,0.93,0.8),vec3(1.05,1.0,0.88),smoothstep(0.2,0.8,l));
+  col=mix(col,col*vec3(1.04,0.96,0.86),smoothstep(0.4,0.0,l)*0.6);
+#else
   col=mix(col,col*vec3(0.94,0.98,1.05),smoothstep(0.4,0.0,l)*0.6);
+#endif
+  float lf=dot(col,vec3(0.2126,0.7152,0.0722));
+  col=mix(col,vec3(lf)*vec3(1.02,0.95,0.9),uFx.w);
+  col=mix(col,col*vec3(1.0,0.28,0.22)+vec3(0.12,0.0,0.0),uFx.z*smoothstep(0.18,0.72,length(cc*vec2(1.3,1.0))));
+  col+=uFlashC*uFx.x*(1.0-lf*0.6);
   vec2 v=vUV-0.5; col*=1.0-dot(v,v)*uGrade.z;
   col=pow(col,vec3(1.0/2.2));
   float n=fract(sin(dot(gl_FragCoord.xy+fract(uTime)*91.0,vec2(12.9898,78.233)))*43758.5453);

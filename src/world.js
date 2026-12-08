@@ -2,6 +2,8 @@
 /* 企鹅侠客：生成地形、池塘、小路与草/芦苇分布，并搭好树、石、竹、花、睡莲、锦鲤等布景 */
 
 const WL = 0;                                      // 水面高度
+// 地图：池塘（默认）或芦苇荡，记在网址 # 后面和本地存储里，换图时整页重载
+const MAP = (() => { let m = ''; try { m = location.hash.slice(1) || localStorage.getItem('pxmap') || ''; } catch (e) { /* 无存储 */ } return m === 'marsh' ? 'marsh' : 'pond'; })();
 const WORLD = { size: 96, n: 385, half: 48, step: 0.25 };
 const POND = { x: 9, z: 4, r: 10 };
 const COVE = { x: 1, z: 12, r: 4.8 };
@@ -148,19 +150,20 @@ function catmull(pts, k) {
   return out;
 }
 
-function buildWorld() {
-  const N = WORLD.n, S = WORLD.step, HF = WORLD.half;
-  const H = new Float32Array(N * N), G = new Float32Array(N * N), B = new Float32Array(N * N), A = new Float32Array(N * N), PD = new Float32Array(N * N).fill(99);
-  // 小路：逐段光栅化距离
-  // 中线沿法线叠两层正弦和噪声，路才会弯来弯去而不是一条顺滑大弧
-  const path = catmull(PATH_CTRL, 24);
+// 小路中线沿法线叠两层正弦和噪声，路才会弯来弯去而不是一条顺滑大弧；fade(i) 控制哪一段不弯
+function wigglePath(path, amp, salt, fade) {
   for (let i = 0, len = 0; i < path.length; i++) {
     const a = path[Math.max(i - 1, 0)], b = path[Math.min(i + 1, path.length - 1)];
     if (i) len += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
     const tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1;
-    const off = (1.05 * Math.sin(len * 0.2 + 0.7) + 0.5 * Math.sin(len * 0.47 + 2.1) + (fbm(len * 0.09, 3.7, 2, 31) - 0.5) * 1.6) * smoothstep(0, 6, len);
+    const off = (1.05 * Math.sin(len * 0.2 + 0.7) + 0.5 * Math.sin(len * 0.47 + 2.1) + (fbm(len * 0.09, 3.7, 2, salt) - 0.5) * 1.6) * smoothstep(0, 6, len) * amp * fade(path[i]);
     path[i] = [path[i][0] - (tz / tl) * off, path[i][1] + (tx / tl) * off];
   }
+  return path;
+}
+// 逐段光栅化到小路的距离
+function rasterPath(path, PD) {
+  const N = WORLD.n, S = WORLD.step, HF = WORLD.half;
   for (let s = 0; s < path.length - 1; s++) {
     const [ax, az] = path[s], [bx, bz] = path[s + 1];
     const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 3 + HF) / S)), i1 = Math.min(N - 1, Math.ceil((Math.max(ax, bx) + 3 + HF) / S));
@@ -173,6 +176,45 @@ function buildWorld() {
       const k = j * N + i; if (d < PD[k]) PD[k] = d;
     }
   }
+}
+// 高度、草、路、芦苇四张场打包成贴图，再给出按坐标取值的函数和地形网格
+function finishWorld(H, G, B, A, PD, path) {
+  const N = WORLD.n, S = WORLD.step, HF = WORLD.half;
+  const tex = new Float32Array(N * N * 4);
+  for (let k = 0; k < N * N; k++) { tex[k * 4] = H[k]; tex[k * 4 + 1] = G[k]; tex[k * 4 + 2] = B[k]; tex[k * 4 + 3] = A[k]; }
+  const sample = (arr, x, z) => {
+    const fx = clamp((x + HF) / S, 0, N - 1.001), fz = clamp((z + HF) / S, 0, N - 1.001);
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, k = j * N + i;
+    return lerp(lerp(arr[k], arr[k + 1], u), lerp(arr[k + N], arr[k + N + 1], u), v);
+  };
+  const W = {
+    H, G, B, A, tex, path,
+    heightAt: (x, z) => sample(H, x, z),
+    grassAt: (x, z) => sample(G, x, z),
+    pathAt: (x, z) => sample(B, x, z),
+    reedAt: (x, z) => sample(A, x, z),
+    pathDist: (x, z) => sample(PD, x, z),
+  };
+  const pos = new Float32Array(N * N * 3), nor = new Float32Array(N * N * 3);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j * N + i;
+    pos[k * 3] = -HF + i * S; pos[k * 3 + 1] = H[k]; pos[k * 3 + 2] = -HF + j * S;
+    const hx = H[j * N + Math.min(i + 1, N - 1)] - H[j * N + Math.max(i - 1, 0)], hz = H[Math.min(j + 1, N - 1) * N + i] - H[Math.max(j - 1, 0) * N + i];
+    const n = norm3([-hx, 2 * S, -hz]); nor[k * 3] = n[0]; nor[k * 3 + 1] = n[1]; nor[k * 3 + 2] = n[2];
+  }
+  const idx = new Uint32Array((N - 1) * (N - 1) * 6);
+  let q = 0;
+  for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) { const a = j * N + i, b = a + 1, c = a + N, d = c + 1; idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d; }
+  W.terrain = { pos, nor, idx };
+  return W;
+}
+
+function buildWorld() {
+  if (MAP === 'marsh') return buildMarsh();
+  const N = WORLD.n, S = WORLD.step, HF = WORLD.half;
+  const H = new Float32Array(N * N), G = new Float32Array(N * N), B = new Float32Array(N * N), A = new Float32Array(N * N), PD = new Float32Array(N * N).fill(99);
+  const path = wigglePath(catmull(PATH_CTRL, 24), 1, 31, () => 1);
+  rasterPath(path, PD);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = -HF + i * S, z = -HF + j * S, k = j * N + i;
     // 路宽忽宽忽窄，边缘再叠细碎噪声，草才像是从两边乱长进来
@@ -202,35 +244,8 @@ function buildWorld() {
     const band = smoothstep(-0.32, -0.08, h) * smoothstep(0.32, 0.08, h);
     A[k] = band * smoothstep(0.47, 0.6, fbm(x * 0.21 + 4.4, z * 0.21 + 1.7, 2, 8)) * (1 - B[k]);
   }
-  const tex = new Float32Array(N * N * 4);
-  for (let k = 0; k < N * N; k++) { tex[k * 4] = H[k]; tex[k * 4 + 1] = G[k]; tex[k * 4 + 2] = B[k]; tex[k * 4 + 3] = A[k]; }
-
-  const sample = (arr, x, z) => {
-    const fx = clamp((x + HF) / S, 0, N - 1.001), fz = clamp((z + HF) / S, 0, N - 1.001);
-    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j, k = j * N + i;
-    return lerp(lerp(arr[k], arr[k + 1], u), lerp(arr[k + N], arr[k + N + 1], u), v);
-  };
-  const W = {
-    H, G, B, A, tex, path,
-    heightAt: (x, z) => sample(H, x, z),
-    grassAt: (x, z) => sample(G, x, z),
-    pathAt: (x, z) => sample(B, x, z),
-    pathDist: (x, z) => sample(PD, x, z),
-  };
-
-  // 地形网格
-  const pos = new Float32Array(N * N * 3), nor = new Float32Array(N * N * 3);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const k = j * N + i;
-    pos[k * 3] = -HF + i * S; pos[k * 3 + 1] = H[k]; pos[k * 3 + 2] = -HF + j * S;
-    const hx = H[j * N + Math.min(i + 1, N - 1)] - H[j * N + Math.max(i - 1, 0)], hz = H[Math.min(j + 1, N - 1) * N + i] - H[Math.max(j - 1, 0) * N + i];
-    const n = norm3([-hx, 2 * S, -hz]); nor[k * 3] = n[0]; nor[k * 3 + 1] = n[1]; nor[k * 3 + 2] = n[2];
-  }
-  const idx = new Uint32Array((N - 1) * (N - 1) * 6);
-  let q = 0;
-  for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) { const a = j * N + i, b = a + 1, c = a + N, d = c + 1; idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d; }
-  W.terrain = { pos, nor, idx };
-
+  const W = finishWorld(H, G, B, A, PD, path);
+  W.name = '小池塘'; W.pondC = POND; W.camYaw = -2.2;
   buildProps(W);
   return W;
 }
