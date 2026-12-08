@@ -37,7 +37,7 @@
   const coarse = matchMedia('(pointer: coarse)').matches;
   let qName = params.get('q') || store.get('pxq') || (coarse ? 'low' : 'mid');
   if (!QUAL[qName]) qName = 'mid';
-  const S = { blur: 1, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, rain: false, vol: 0.75, music: true };
+  const S = { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, rain: false, vol: 0.75, music: true };
   try { Object.assign(S, JSON.parse(store.get('pxs') || '{}')); } catch (e) { /* 忽略坏存档 */ }
   S.rain = false;
 
@@ -1770,7 +1770,7 @@
     qBtns.forEach((b) => b.addEventListener('click', () => { qName = b.dataset.q; store.set('pxq', qName); markQ(); autoQ.done = true; }));
     markQ();
     $('reset').addEventListener('click', () => {
-      Object.assign(S, { blur: 1, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, vol: 0.75 });
+      Object.assign(S, { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, vol: 0.75 });
       for (const [id, key] of SLIDERS) $(id).value = S[key];
       Sound.setVol(S.vol); save();
     });
@@ -1781,6 +1781,7 @@
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
     if (!coarse) toast('WASD 走动 · 左键挥剑，长按蓄力跳劈 · 空格滑行 · 右键格挡', 4.5);
+    else if (!W.marsh) toast('任务：击杀 ' + QUEST_KILLS + ' 只怪物前往 Boss 关', 4.5);
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
