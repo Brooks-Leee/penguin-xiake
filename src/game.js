@@ -94,8 +94,10 @@
         },
       };
     }
+    const QUEST_KILLS = 7;
+    let bossWarp = false;
     if (W.marsh) DEFS += '#define MARSH\n';
-    $('title').querySelector('span').textContent = W.name;
+    $('title').querySelector('span').textContent = W.marsh ? W.name : W.name + ' · 任务：击杀 0/' + QUEST_KILLS + ' 只前往 Boss 关';
 
     // ---------- 纹理与渲染目标 ----------
     const worldTex = GLU.tex(N, N, gl.RGBA16F, gl.RGBA, gl.FLOAT, W.tex);
@@ -581,7 +583,17 @@
       for (let i = 0; i < 8; i++) { const a = rnd(0, TAU); emit({ x: e.x, y: g + 0.15, z: e.z, vx: Math.cos(a) * rnd(1, 2.5), vy: rnd(1.5, 3.5), vz: Math.sin(a) * rnd(1, 2.5), life: rnd(1.5, 2.5), size: rnd(0.05, 0.08), r: cc[0], g: cc[1], b: cc[2], type: 2, st: 1, grav: 5, drag: 1, rot: rnd(0, TAU), vr: rnd(-8, 8) }); }
       e.pop = 0; e.respawn = rnd(7, 11); P.kills++;
       Sound.play('foePoof', e.x, e.z);
-      $('title').querySelector('span').textContent = W.name + ' · 击退 ' + P.kills + ' 只';
+      if (W.marsh) {
+        $('title').querySelector('span').textContent = W.name + ' · 击退 ' + P.kills + ' 只';
+      } else {
+        const done = Math.min(P.kills, QUEST_KILLS);
+        $('title').querySelector('span').textContent = W.name + ' · 任务：击杀 ' + done + '/' + QUEST_KILLS + ' 只前往 Boss 关';
+        if (!bossWarp && P.kills >= QUEST_KILLS) {
+          bossWarp = true;
+          banner('任务完成', '已击杀 ' + QUEST_KILLS + ' 只怪物，即将前往 Boss 关…', 2.4);
+          setTimeout(() => { store.set('pxmap', 'marsh'); location.hash = 'marsh'; location.reload(); }, 2200);
+        }
+      }
     }
     function updateFoes(dt) {
       for (const e of foes) {
@@ -1771,7 +1783,7 @@
     let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0, timeScale = 1;
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
-    if (!coarse) toast('WASD 走动 · 空格或左键挥剑，按住蓄力 · K 滑行 · L 或右键格挡', 4.5);
+    if (!coarse) toast('WASD 走动 · 空格或左键挥剑 · 左键长按蓄力跳劈 · K 滑行 · L 或右键格挡', 4.5);
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
