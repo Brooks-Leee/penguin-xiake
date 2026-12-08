@@ -19,8 +19,8 @@ function buildMarsh() {
   const bx = Math.sin(look + Math.PI), bz = Math.cos(look + Math.PI);
   const AR = MARSH.arena = { x: TR.x, z: TR.z, r: 7.0 };
   MARSH.seat = { x: TR.x + bx * 3.6, z: TR.z + bz * 3.6, face: look + Math.PI };
-  // 老树用 GLB 模型：树干底部对准树位，长枝朝画面右侧伸出去，正对夕阳
-  const TS = 22, ta = look + Math.PI - 0.3, tcx = -0.09 * TS, tcz = -0.015 * TS, tc = Math.cos(ta), ts = Math.sin(ta);
+  // 长枝朝画面左侧伸展，旋转后用树干底部的局部偏移对准原树位。
+  const TS = 22, ta = MARSH.camYaw + Math.PI - 0.3, tcx = -0.09 * TS, tcz = -0.015 * TS, tc = Math.cos(ta), ts = Math.sin(ta);
   MARSH.treeModel = { src: 'assets/models/tree-trunk-low.glb', tint: [0.52, 0.44, 0.4], x: TR.x - (tc * tcx + ts * tcz), z: TR.z - (-ts * tcx + tc * tcz), rot: ta, scale: TS };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = -HF + i * S, z = -HF + j * S, k = j * N + i;
