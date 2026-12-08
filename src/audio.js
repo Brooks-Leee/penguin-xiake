@@ -357,23 +357,6 @@ const Sound = (() => {
         for (let i = 0; i < n; i++) { const s = t + i * 0.045; gn.gain.setValueAtTime(0, s); gn.gain.linearRampToValueAtTime(0.05 * k, s + 0.008); gn.gain.setTargetAtTime(0, s + 0.012, 0.012); }
         o.start(t); o.stop(t + n * 0.045 + 0.2);
       },
-      // 合拍击中：Slap Bass 弹挑 + 明亮和弦点缀，连击越高音越亮
-      beatHit(t, k, p, combo = 1) {
-        const sc = [48, 51, 53, 55, 58, 60, 63, 67];
-        const m = sc[Math.min(sc.length - 1, (combo - 1) % sc.length)];
-        const f = 440 * Math.pow(2, (m - 69) / 12);
-        tone(t, { type: 'triangle', f: f * 1.04, f1: f, fdur: 0.035, peak: 0.28 * k, att: 0.002, dec: 0.14, pan: p, dest: sfx });
-        tone(t, { type: 'sawtooth', f: f * 2, peak: 0.12 * k, att: 0.002, dec: 0.08, lp: 2800 + Math.min(combo, 6) * 400, pan: p, dest: sfx });
-        noise(t, { type: 'bandpass', f: 3400, q: 1.8, peak: 0.14 * k, att: 0.001, dec: 0.028, pan: p, dest: sfx });
-      },
-      // 合拍弹反：清脆钹声 + 温暖铜管和弦
-      beatParry(t, k, p) {
-        for (const m of [60, 67, 72, 75]) {
-          const f = 440 * Math.pow(2, (m - 69) / 12);
-          tone(t, { type: 'triangle', f, peak: 0.09 * k, att: 0.004, dec: 0.26, pan: p, rv: 0.45, dest: sfx });
-        }
-        noise(t, { type: 'highpass', f: 5200, peak: 0.18 * k, att: 0.002, dec: 0.22, pan: p, rv: 0.5, dest: sfx });
-      },
     };
 
     // ---------- 配乐：五声音阶上稀疏地拨几下，像远处有人弹琴 ----------
@@ -434,50 +417,9 @@ const Sound = (() => {
       }
     }
 
-    // ---------- 律动配乐引擎：加载真实录音室 MP3 乐段循环 + 动作能量动态滤波叠轨 + 精确节拍时钟 ----------
-    const GROOVES = {
-      funk: { url: 'assets/audio/groove-funk.mp3', bpm: 108, beats: 12, label: 'Funk 108' },
-      reggae: { url: 'assets/audio/groove-reggae.mp3', bpm: 72, beats: 16, label: 'Reggae 72' },
-      rock: { url: 'assets/audio/groove-rock.mp3', bpm: 128, beats: 16, label: 'Rock 128' },
-    };
-    const grLP = flt('lowpass', 1800, 0.7), grG = g(0);
-    chain(grLP, grG, mus);
-    const GR = { bufs: {}, loading: {}, cur: null, src: null, startT: ctx.currentTime, style: 'funk', ready: false };
-    function resolveUrl(u) { return (window.PX_ASSETS && window.PX_ASSETS[u]) || u; }
-    function loadGroove(key) {
-      if (GR.bufs[key] || GR.loading[key] || !GROOVES[key]) return;
-      GR.loading[key] = true;
-      fetch(resolveUrl(GROOVES[key].url))
-        .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('HTTP ' + res.status))))
-        .then((ab) => ctx.decodeAudioData(ab))
-        .then((buf) => { GR.bufs[key] = buf; GR.ready = true; })
-        .catch(() => { GR.loading[key] = false; });
-    }
-    ['funk', 'reggae', 'rock'].forEach(loadGroove);
-    function switchGroove(key, t) {
-      if (GR.cur === key && GR.src) return;
-      const buf = GR.bufs[key];
-      if (!buf) { loadGroove(key); return; }
-      if (GR.src) { try { GR.src.stop(t + 0.05); } catch (e) { /* 已停 */ } GR.src = null; }
-      const src = ctx.createBufferSource();
-      src.buffer = buf; src.loop = true; src.loopStart = 0; src.loopEnd = buf.duration;
-      src.connect(grLP);
-      src.start(t);
-      GR.src = src; GR.cur = key; GR.startT = t; GR.style = key;
-    }
-
     // ---------- 每帧：把游戏状态换成各层音量 ----------
-    const R = { ctx, out, EV, GROOVES, GR, chargeEnd: 0, birdT: 3, frogT: 2, callT: 6 };
+    const R = { ctx, out, EV, chargeEnd: 0, birdT: 3, frogT: 2, callT: 6 };
     R.fade = (v, t, tau = 0.25) => { last.delete(out.gain); set(out.gain, v, t, tau); };
-    R.beat = () => {
-      const key = GR.cur || GR.style || A.style || 'funk';
-      const g0 = GROOVES[key] || GROOVES.funk;
-      const el = Math.max(0, ctx.currentTime - GR.startT);
-      const bPos = (el * g0.bpm) / 60;
-      const phase = bPos % 1;
-      const dist = Math.min(phase, 1 - phase);
-      return { bpm: g0.bpm, label: g0.label, style: key, phase, dist, onBeat: dist < 0.22, perfect: dist < 0.12, pulse: Math.pow(Math.max(0, 1 - phase * 2.4), 2), idx: Math.floor(bPos) };
-    };
     R.update = (s, t) => {
       const w = s.wind, wl = (0.05 + 0.1 * w + 0.06 * w * w) * (s.marsh ? 1.2 : 1);
       set(wG.gain, wl, t); set(gustD.gain, wl * 0.55, t); set(wLP.frequency, 260 + 360 * w, t, 0.3);
@@ -500,24 +442,8 @@ const Sound = (() => {
       set(chN.frequency, 1800 + 4200 * ch, t, 0.05); set(chLP.frequency, 900 + 2200 * ch, t, 0.05);
       const ck = s.marsh ? 0.012 : 0.008 * s.dusk;
       set(crk[0].gain, ck * (1 - s.rain), t, 0.6); set(crk[1].gain, ck * 0.8 * (1 - s.rain), t, 0.6);
-      set(mus.gain, A.music ? 1 : 0, t, 0.35);
-      const wantStyle = s.fight ? 'rock' : (A.style === 'reggae' ? 'reggae' : 'funk');
-      GR.style = wantStyle;
-      if (A.music) {
-        if (GR.bufs[wantStyle]) {
-          switchGroove(wantStyle, t);
-          // 动作叠轨：平时温润低通（鼓+贝斯底轨），连击/战斗能量上来后推开高频，全频段乐器燃起来
-          const en = clamp(s.energy || 0, 0, 1);
-          const bright = s.fight ? 0.72 + 0.28 * en : 0.15 + 0.85 * en;
-          set(grLP.frequency, 1400 + bright * 14600, t, 0.22);
-          set(grG.gain, 0.38 + bright * 0.42, t, 0.2);
-        } else {
-          set(grG.gain, 0, t, 0.1);
-          music(t, s.fight ? 'boss' + s.fight : s.marsh ? 'marsh' : 'pond');
-        }
-      } else {
-        set(grG.gain, 0, t, 0.2);
-      }
+      set(mus.gain, A.music ? 1 : 0, t, 0.6);
+      if (A.music) music(t, s.fight ? 'boss' + s.fight : s.marsh ? 'marsh' : 'pond');
       // 零星的鸟叫、蛙鸣
       const dt = clamp(t - (R.t || t), 0, 0.2); R.t = t;
       R.birdT -= dt; R.frogT -= dt; R.callT -= dt;
@@ -529,15 +455,6 @@ const Sound = (() => {
   }
 
   // ---------- 对外接口 ----------
-  A.style = 'funk';
-  A.setStyle = (st) => { A.style = st === 'reggae' ? 'reggae' : 'funk'; };
-  A.beat = () => {
-    if (A.R && A.ctx && A.ctx.state === 'running') return A.R.beat();
-    const bpm = A.style === 'reggae' ? 72 : 108;
-    const bPos = (performance.now() / 1000) * bpm / 60;
-    const phase = bPos % 1, dist = Math.min(phase, 1 - phase);
-    return { bpm, label: A.style === 'reggae' ? 'Reggae 72' : 'Funk 108', style: A.style, phase, dist, onBeat: dist < 0.22, perfect: dist < 0.12, pulse: Math.pow(Math.max(0, 1 - phase * 2.4), 2), idx: Math.floor(bPos) };
-  };
   const want = () => A.unlocked && A.on && A.vol > 0 && !document.hidden;
   function refresh(tau) {
     const c = A.ctx; if (!c || !A.R) return;
