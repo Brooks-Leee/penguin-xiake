@@ -128,6 +128,13 @@ const Sound = (() => {
     const mvBP = flt('bandpass', 800, 0.9), mvG = g(0), mvP = pan(); chain(pink, mvBP, mvG, mvP, sfx);
     const mvHi = flt('bandpass', 2600, 0.9), mvHG = g(0); chain(white, mvHi, mvHG, mvP);
     const mvB = flt('bandpass', 1300, 0.7), mvBG = g(0); chain(brook, mvB, mvBG, mvP);
+    // 蓄力：两根略微走音的三角波越绷越高，带一缕高处的气声，蓄得越满颤得越快
+    const chO = [1, 1.503].map((r) => { const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = 196 * r; o.start(); return o; });
+    const chLP = flt('lowpass', 1200, 0.7), chAM = g(1), chG = g(0), chT = ctx.createOscillator(), chTD = g(0), chS = g(0.35);
+    for (const o of chO) o.connect(chLP);
+    chain(chLP, chAM, chG, mvP); chG.connect(chS); chS.connect(rvIn);
+    chT.frequency.value = 6; chT.start(); chain(chT, chTD); chTD.connect(chAM.gain);
+    const chN = flt('bandpass', 2400, 2.5), chNG = g(0); chain(white, chN, chNG, mvP);
     // 蛐蛐：左右各一只，正弦载波按脉冲开合
     const crk = [0, 1].map((k) => {
       const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = k ? 4630 : 4210; o.start();
@@ -193,6 +200,20 @@ const Sound = (() => {
         const vib = ctx.createOscillator(), vd = g(14); vib.frequency.value = 11; chain(vib, vd, o.frequency); vib.start(t); vib.stop(t + dur + 0.3);
         tone(t, { f: 1320, f1: 2640, fdur: dur, peak: 0.032 * k, att: dur * 0.9, dec: 0.03, pan: p, rv: 0.5 });
         noise(t + dur * 0.4, { f: 3000, f1: 8000, fdur: dur * 0.6, q: 4, peak: 0.2 * k, att: dur * 0.55, dec: 0.03, pan: p, rv: 0.3 });
+      },
+      chargeFull(t, k, p) {
+        // 蓄满：清亮的一声“叮”，尾巴上一颗更高的亮音
+        tone(t, { f: 2093, peak: 0.14 * k, att: 0.002, dec: 0.5, pan: p, rv: 0.8 });
+        tone(t, { f: 2093 * 2.76, peak: 0.04 * k, att: 0.001, dec: 0.16, pan: p, rv: 0.6 });
+        tone(t + 0.08, { f: 3136, peak: 0.07 * k, dec: 0.45, pan: p + 0.2, rv: 0.9 });
+        noise(t, { f: 5000, f1: 9000, fdur: 0.2, q: 2, peak: 0.18 * k, att: 0.01, dec: 0.08, pan: p, rv: 0.5 });
+      },
+      bigSlam(t, k, p) {
+        // 蓄力跳劈落地：比普通砸地多一记更深的轰，和一道往外散开的气浪
+        duck(t, 0.35, 0.15, 0.5);
+        tone(t, { f: 88, f1: 27, fdur: 0.6, peak: 0.7 * k, att: 0.003, dec: 0.45, pan: 0 });
+        noise(t + 0.01, { buf: 'pink', f: 2600, f1: 260, fdur: 0.7, q: 0.8, peak: 0.55 * k, att: 0.006, dec: 0.32, pan: p, rv: 0.8 });
+        tone(t, { f: 1046, peak: 0.04 * k, dec: 0.5, pan: p, rv: 0.9 });
       },
       slam(t, k, p, wet) {
         // 砸地：沉闷的低频一顿 + 土石的碎响 + 远远的回声
@@ -414,6 +435,11 @@ const Sound = (() => {
       set(mvBG.gain, s.wade * mv * 0.12 + (s.slideWet ? s.slide * 0.25 : 0), t, 0.06);
       set(mvHG.gain, s.slideWet ? 0 : s.slide * 0.1, t, 0.06);
       set(mvBP.frequency, s.slideWet ? 1000 : 750, t, 0.1);
+      const ch = s.charge || 0, con = ch > 0 ? 1 : 0, cf = 196 * Math.pow(2, ch * 1.4);
+      set(chG.gain, con * (0.008 + 0.016 * ch), t, 0.04); set(chNG.gain, con * 0.03 * ch, t, 0.05);
+      set(chO[0].frequency, cf, t, 0.04); set(chO[1].frequency, cf * 1.503, t, 0.04);
+      set(chT.frequency, 5 + 11 * ch, t, 0.05); set(chTD.gain, 0.15 + 0.35 * ch, t, 0.05);
+      set(chN.frequency, 1800 + 4200 * ch, t, 0.05); set(chLP.frequency, 900 + 2200 * ch, t, 0.05);
       const ck = s.marsh ? 0.012 : 0.008 * s.dusk;
       set(crk[0].gain, ck * (1 - s.rain), t, 0.6); set(crk[1].gain, ck * 0.8 * (1 - s.rain), t, 0.6);
       set(mus.gain, A.music ? 1 : 0, t, 0.6);

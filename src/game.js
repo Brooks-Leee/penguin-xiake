@@ -314,6 +314,8 @@
     const F = { vp: M4.create(), view: M4.create(), proj: M4.create(), inv: M4.create(), camPos: [0, 0, 0], time: 0, sunDir: [0, 1, 0], sunCol: [3, 3, 3], skyCol: [0.4, 0.5, 0.7], gndCol: [0.1, 0.1, 0.05], fogCol: [0.6, 0.7, 0.8], rain: 0, wind: [0.94, 0.34, 0.8], player: [0, 0, 0, 0.55], lightVP: M4.create(), lv: M4.create(), lp: M4.create(), shadowTexel: 1 / 2048, camR: [1, 0, 0], camU: [0, 1, 0] };
     // 跳劈的节奏：一蹬就起跳 → 空中滞空、剑举过顶蓄力发光 → 砸下 → 剑压在地上再收回
     const SLAM = { crouch: 0.07, apex: 0.3, hang: 0.48, hit: 0.56, hold: 0.72 };
+    // 长按蓄力：蓄过 min 秒松手才会跳劈，蓄到 full 秒是满蓄，跳得更远、砸得更狠
+    const CHG = { min: 0.3, full: 1.0 };
     // 三段连招：横斩 → 回斩 → 跳起滞空蓄力再下劈。剑的角度相对朝向：0 在右侧，π/2 在正前，π 在左侧
     const MOVES = [null,
       { dur: 0.5, wind: 0.11, a0: -0.3, a1: 3.4, pull: 0.45, rise: -0.05, lunge: 2.2, tw: 0.6, shake: 0.07 },
@@ -329,9 +331,10 @@
     const P = { x: W.spawn.x, z: W.spawn.z, y: W.heightAt(W.spawn.x, W.spawn.z), vx: 0, vz: 0, face: W.camYaw, spin: 0, mode: 0, swim: 0, phase: 0, step: 0, speed: 0, walkAmt: 0,
       slashT: 9, slashDur: 0, combo: 0, slashQ: 0, so: 0, spinFrom: 0, hop: 0, sq: 0, sqV: 0, struck: false, jumped: false, sqT: 0, glow: 0, slashId: 0, kills: 0, slideT: 0, slideCD: 0, pitch: 0, roll: 0, bob: 0, headYaw: 0, headPitch: 0, blink: 1, blinkT: 2, lookT: 3, look: 0,
       flipL: 0.2, flipR: 0.2, swingL: 0, swingR: 0, wet: 0, lastA: 0, hatTilt: 0, wasSwim: 0, wadeT: 0, bobT: 0,
-      hp: 100, guard: false, gPrev: false, gLast: -9, parryWin: 0, guardAmt: 0, parryFx: 0, iframe: 0, hurtT: 0, dead: false, deadT: 0, streak: 0, streakT: -9, stagger: 0 };
+      hp: 100, guard: false, gPrev: false, gLast: -9, parryWin: 0, guardAmt: 0, parryFx: 0, iframe: 0, hurtT: 0, dead: false, deadT: 0, streak: 0, streakT: -9, stagger: 0,
+      chg: 0, charging: false, chgFull: false, chgAcc: 0, chgStamp: 0, atkT: 0, slamPow: 0, slamE0: 0 };
     const cam = { yaw: W.camYaw, yawT: W.camYaw, pitch: W.camPitch || 0.84, dist: W.camDist || 19, distT: W.camDist || 19, x: P.x, y: P.y, z: P.z, shake: 0, fy: 0.5 };
-    const keys = {}, act = { slash: false, slide: false }, joy = { x: 0, y: 0, guard: false }, ms = { guard: false };
+    const keys = {}, act = { slash: false, slide: false }, joy = { x: 0, y: 0, guard: false, atk: false }, ms = { guard: false, atk: false };
     let T = 0;
 
     const C = {
@@ -376,11 +379,11 @@
       const k = Math.min((t - m.wind) / (m.dur - m.wind), 1);
       return s0 + (m.a1 - s0) * (1 - Math.pow(1 - k, 4));                                  // 出剑极快，收势渐缓
     }
-    function startSlash(combo, wx, wz, mag) {
+    function startSlash(combo, wx, wz, mag, pow = 0, e0 = 0) {
       const body = P.face + P.spin;
       if (mag > 0.2) P.face = Math.atan2(wx, wz);
-      else { const f = nearTarget(P.x, P.z, combo === 3 ? 4.5 : 2.8, null); if (f) P.face = Math.atan2(f.x - P.x, f.z - P.z); }   // 没推方向时自动朝最近的小妖或心魔
-      P.combo = combo; const m = MOVES[combo]; P.slashId = (P.slashId || 0) + 1;
+      else { const f = nearTarget(P.x, P.z, combo === 3 ? 4.5 + 2.5 * pow : 2.8, null); if (f) P.face = Math.atan2(f.x - P.x, f.z - P.z); }   // 没推方向时自动朝最近的小妖或心魔
+      P.combo = combo; const m = MOVES[combo]; P.slashId = (P.slashId || 0) + 1; P.slamPow = pow; P.slamE0 = e0;
       P.slashT = 0; P.slashDur = m.dur; P.struck = false; P.jumped = false;
       P.spinFrom = wrapAngle(body - P.face);
       P.so = moveAngle(m, 0); P.lastA = swordAngle();
@@ -466,9 +469,17 @@
     function slamImpact() {
       // 剑砸进地面的那一下：顿帧、重震屏、压扁、两圈冲击波，落水就炸起水花
       const a = swordAngle(), x = P.x - Math.cos(a) * 1.35, z = P.z + Math.sin(a) * 1.35, g = W.heightAt(x, z);
-      cam.shake = Math.max(cam.shake, 0.32); P.sqV -= 3.6; hitStop = 0.09;
+      const pw = P.slamPow;
+      cam.shake = Math.max(cam.shake, 0.32 + 0.2 * pw); P.sqV -= 3.6; hitStop = 0.09 + 0.05 * pw;
       Sound.play('slam', x, z, 1, g < WL - 0.02);
+      if (pw > 0.4) {
+        // 蓄力跳劈：多一记更沉的轰响，画面往里一冲，地上炸开一圈火星
+        Sound.play('bigSlam', x, z, pw);
+        FX.punch = Math.max(FX.punch, 0.7 * pw); FX.ab = Math.max(FX.ab, 0.6 * pw); FX.flash = Math.max(FX.flash, 0.2 * pw); FX.fc = [1, 0.88, 0.62];
+        sparks(x, Math.max(g, WL) + 0.25, z, Math.round(22 * pw), true, 0, 0);
+      }
       waves.push({ x, z, r: 0.25, t: 0, ph: 0, k: 1, id: P.slashId }, { x, z, r: 0.1, t: -0.09, ph: 1.3, k: 0.55, id: P.slashId });
+      if (pw > 0.95) waves.push({ x, z, r: 0.2, t: 0, ph: 0.6, k: 0.8, id: P.slashId, tint: 2, sp: 1.35 });
       if (g < WL - 0.02) { drop(x, z, 0.6, -0.26); splash(x, z, 26, 1.7); }
       else {
         stamp(x, z, 1.4, 1, 0, 0, 1, 1); stamp(x, z, 2.3, 3, 0, 0, 20, 0); stamp(x, z, 0.8, 2, 0, 0, 1, 1);
@@ -479,8 +490,8 @@
       for (const f of W.flowers) { if (T - f.cutT < 20) continue; const dx = f.x - x, dz = f.z - z, d = Math.hypot(dx, dz); if (d < 1.5) cutFlower(f, dx / (d || 1), dz / (d || 1)); }
       for (const l of W.lilies) { const dx = l.x - x, dz = l.z - z, d = Math.hypot(dx, dz); if (d < 3) { l.vx += (dx / (d || 1)) * 3; l.vz += (dz / (d || 1)) * 3; l.vr += rnd(-3, 3); } }
       for (const f of W.flies) if (Math.hypot(f.x - x, f.z - z) < 8) f.flee = 3;
-      for (const e of foes) if (e.hp > 0 && e.pop >= 1) { const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz); if (d < 2.4) hitFoe(e, 2, dx / (d || 1), dz / (d || 1), 7, 4.2, P.slashId); }
-      if (Boss && Boss.hittable() && Math.hypot(bossB.x - x, bossB.z - z) < 2.6) Boss.takeHit(9, x, z, P.slashId, 'slam');
+      for (const e of foes) if (e.hp > 0 && e.pop >= 1) { const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz); if (d < 2.4 + pw) hitFoe(e, 2, dx / (d || 1), dz / (d || 1), 7, 4.2, P.slashId); }
+      if (Boss && Boss.hittable() && Math.hypot(bossB.x - x, bossB.z - z) < 2.6 + 0.8 * pw) Boss.takeHit(9 + 6 * pw, x, z, P.slashId, 'slam');
     }
     function updateWaves(dt) {
       for (let i = waves.length - 1; i >= 0; i--) {
@@ -789,13 +800,35 @@
       // 挥剑按键缓冲 0.3 秒；上一招出完剑后再按接下一招，三招一轮
       if (act.slash && !lock) P.slashQ = 0.3;
       P.slashQ -= dt;
-      if (P.slashQ > 0 && P.swim < 0.6 && P.stagger <= 0) {
+      if (P.slashQ > 0 && P.swim < 0.6 && P.stagger <= 0 && !P.charging) {
         const m = MOVES[P.combo], busy = slashing();
         const canChain = P.combo > 0 && P.combo < 3 && P.slashT > m.wind + (m.dur - m.wind) * 0.3 && P.slashT < m.dur + 0.35;
         if (canChain) { startSlash(P.combo + 1, wx, wz, mag); P.slashQ = 0; }
         else if (!busy && !(P.combo === 3 && P.slashT < m.dur + 0.15)) { startSlash(1, wx, wz, mag); P.slashQ = 0; }
       }
-      if (act.slide && P.mode === 0 && P.slideCD <= 0 && !slashing() && !lock) startSlide(wx, wz, mag);
+      // 长按出剑键蓄力：点按照常出剑；按住 0.25 秒就收剑举过头顶聚气，越蓄越亮，松手跳起来劈下去
+      const aHeld = !lock && (keys.Space || keys.KeyJ || ms.atk || joy.atk);
+      P.atkT = aHeld ? P.atkT + dt : 0;
+      const canCharge = !lock && P.swim < 0.6 && P.mode === 0 && !gHeld && P.stagger <= 0;
+      if (!P.charging && aHeld && P.atkT > 0.25 && canCharge) {
+        const m = MOVES[P.combo];
+        if (!slashing() || (!m.slam && P.slashT > m.wind + (m.dur - m.wind) * 0.4)) {
+          if (slashing()) { P.slashT = P.slashDur; P.spin = wrapAngle(P.spin); }
+          P.charging = true; P.chg = 0; P.chgFull = false; P.chgAcc = 0; P.chgStamp = 0; P.slashQ = 0; P.so = MOVES[3].a0; P.sqV -= 1;
+        }
+      }
+      if (P.charging) {
+        if (!canCharge) { P.charging = false; P.atkT = -1e9; }   // 被打断要重新按
+        else if (!aHeld) {
+          P.charging = false;
+          if (P.chg >= CHG.min) startSlash(3, wx, wz, mag, clamp((P.chg - CHG.min) / (CHG.full - CHG.min), 0, 1), chgElev());
+        } else {
+          P.chg += dt;
+          if (!P.chgFull && P.chg >= CHG.full) { P.chgFull = true; chargeFull(); }
+          chargeFx(dt);
+        }
+      }
+      if (act.slide && P.mode === 0 && P.slideCD <= 0 && !slashing() && !lock) { if (P.charging) { P.charging = false; P.atkT = -1e9; } startSlide(wx, wz, mag); }
 
       if (P.mode === 1) {
         P.slideT += dt;
@@ -805,7 +838,7 @@
         P.vx = Math.sin(a) * nsp; P.vz = Math.cos(a) * nsp;
         if (nsp < 1.4 || P.slideT > 2.6) P.mode = 0;
       } else {
-        const maxS = P.swim > 0.5 ? 2.4 : P.guard ? 1.1 : running ? 3.9 : 2.1;
+        const maxS = P.swim > 0.5 ? 2.4 : P.guard ? 1.1 : P.charging ? 1.0 : running ? 3.9 : 2.1;
         const acc = P.swim > 0.5 ? 3 : 11;
         if (airborne()) { const k = P.slashT < SLAM.apex ? 0.6 : 7; P.vx = damp(P.vx, 0, k, dt); P.vz = damp(P.vz, 0, k, dt); if (mag > 0.2 && P.slashT > SLAM.apex) P.face = dampAngle(P.face, Math.atan2(wx, wz), 5, dt); }
         else {
@@ -822,7 +855,9 @@
       nx = clamp(nx, -43, 43); nz = clamp(nz, -43, 43);
       P.speed = Math.hypot(nx - P.x, nz - P.z) / Math.max(dt, 1e-4);
       P.x = nx; P.z = nz;
-      if (P.speed > 0.3 && !slashing() && !P.guard && !lock) P.face = dampAngle(P.face, Math.atan2(P.vx, P.vz), P.mode === 1 ? 7 : 12, dt);
+      const chT = P.charging ? nearTarget(P.x, P.z, 7, null) : null;   // 蓄力时盯住最近的小妖或心魔
+      if (chT) P.face = dampAngle(P.face, Math.atan2(chT.x - P.x, chT.z - P.z), 10, dt);
+      if (P.speed > 0.3 && !slashing() && !P.guard && !lock && !chT) P.face = dampAngle(P.face, Math.atan2(P.vx, P.vz), P.mode === 1 ? 7 : 12, dt);
       if (P.guard && Boss && Boss.engaged()) P.face = dampAngle(P.face, Math.atan2(bossB.x - P.x, bossB.z - P.z), 16, dt);   // 举剑时自动对着心魔
       const g2 = W.heightAt(P.x, P.z);
       P.bobT += dt;
@@ -838,20 +873,20 @@
         if (!P.struck && P.slashT >= m.wind) { P.struck = true; strike(m); }
         const tw = clamp((P.so - Math.PI / 2) * m.tw, -1.05, 1.05);
         P.spin = lerp(P.spinFrom, tw, smoothstep(0, 0.07, t));
-        P.hop = 0; P.sqT = 0; P.glow = 0;
+        P.hop = 0; P.sqT = 0; P.glow = m.slam ? P.slamPow : 0;
         if (m.slam) {
-          const C = SLAM;
+          const C = SLAM, hk = 1 + 0.3 * P.slamPow;
           if (t < C.crouch) { P.hop = -0.05 * (t / C.crouch); P.sqT = -0.12; }
-          else if (t < C.apex) { const k = (t - C.crouch) / (C.apex - C.crouch); P.hop = -0.05 + 0.9 * (1 - (1 - k) * (1 - k)); P.sqT = 0.08; }
-          else if (t < C.hang) { const k = (t - C.apex) / (C.hang - C.apex); P.hop = 0.85 + 0.07 * Math.sin(k * Math.PI); P.sqT = -0.05; slamCharge(k); }
-          else if (t < C.hit) { const k = (t - C.hang) / (C.hit - C.hang); P.hop = 0.85 * (1 - k * k); P.sqT = 0.1; }
+          else if (t < C.apex) { const k = (t - C.crouch) / (C.apex - C.crouch); P.hop = -0.05 + 0.9 * hk * (1 - (1 - k) * (1 - k)); P.sqT = 0.08; }
+          else if (t < C.hang) { const k = (t - C.apex) / (C.hang - C.apex); P.hop = 0.85 * hk + 0.07 * Math.sin(k * Math.PI); P.sqT = -0.05; slamCharge(k); }
+          else if (t < C.hit) { const k = (t - C.hang) / (C.hit - C.hang); P.hop = 0.85 * hk * (1 - k * k); P.sqT = 0.1; }
           if (!P.jumped && t >= C.crouch) {
             // 起跳：朝前方的小妖飘过去，让落点正好砸在它身上
             P.jumped = true; P.sqV += 2.6; stamp(P.x, P.z, 1.4, 3, 0, 0, 5, 0);
             Sound.play('rise', P.x, P.z, 1, SLAM.hit - SLAM.crouch);
-            const f = nearTarget(P.x, P.z, 4.5, P.face), fx = Math.sin(P.face), fz = Math.cos(P.face);
-            let v = 2.2;
-            if (f) { P.face = Math.atan2(f.x - P.x, f.z - P.z); v = clamp((Math.hypot(f.x - P.x, f.z - P.z) - (f === bossB ? 1.9 : 1.3)) / 0.3, 0, 7); }
+            const f = nearTarget(P.x, P.z, 4.5 + 2.5 * P.slamPow, P.face), fx = Math.sin(P.face), fz = Math.cos(P.face);
+            let v = 2.2 + 1.8 * P.slamPow;
+            if (f) { P.face = Math.atan2(f.x - P.x, f.z - P.z); v = clamp((Math.hypot(f.x - P.x, f.z - P.z) - (f === bossB ? 1.9 : 1.3)) / 0.3, 0, 7 + 5 * P.slamPow); }
             P.vx = Math.sin(P.face) * v; P.vz = Math.cos(P.face) * v;
             if (!f) { P.vx = fx * v; P.vz = fz * v; }
           }
@@ -862,6 +897,7 @@
         P.slashT += dt;   // 招式结束后也要继续计时，连招窗口和冷却才会过期
         P.spin = damp(P.spin, 0, 9, dt);
         P.sqT = -0.06 * P.guardAmt;
+        if (P.charging) { P.sqT = -0.1 + (P.chgFull ? 0.02 * Math.sin(T * 38) : 0); P.glow = smoothstep(0, CHG.full, P.chg); }
       }
 
       // 步伐与姿态
@@ -876,7 +912,7 @@
       // 跳劈：起跳后仰，砸下时前扑
       const slamT = slashing() && MOVES[P.combo].slam ? P.slashT : -1;
       const slamP = slamT < 0 ? null : slamT < SLAM.crouch ? 0.15 : slamT < SLAM.hang ? -0.24 : slamT < SLAM.hold ? 0.4 : 0;
-      let tp = P.mode === 1 ? 1.42 : slamP !== null ? slamP : swimP ? 1.2 : (running && !P.guard ? 0.2 : 0.09) * wa + P.guardAmt * 0.1;
+      let tp = P.mode === 1 ? 1.42 : slamP !== null ? slamP : P.charging ? -0.14 : swimP ? 1.2 : (running && !P.guard ? 0.2 : 0.09) * wa + P.guardAmt * 0.1;
       if (P.hurtT > 0) tp = -0.38;
       if (P.dead) tp = 1.45;   // 倒地：趴在水里
       P.pitch = damp(P.pitch, tp, P.mode === 1 || P.dead ? 10 : slamP !== null ? 16 : 6, dt);
@@ -888,7 +924,7 @@
       if (swimP) { fo = 0.9 + Math.sin(P.phase * 1.6) * 0.35; sw = Math.cos(P.phase * 1.6) * 0.6; }
       if (P.mode === 1) { fo = 0.3; sw = -0.9; }
       let foR = fo, swR = sw;
-      if (slashing()) { fo = 1.0; sw = -0.5; } else if (P.guardAmt > 0.3) { fo = 0.8; sw = -0.3; }
+      if (slashing() || P.charging) { fo = 1.0; sw = -0.5; } else if (P.guardAmt > 0.3) { fo = 0.8; sw = -0.3; }
       P.flipL = damp(P.flipL, fo, 14, dt); P.flipR = damp(P.flipR, foR, 18, dt);
       P.swingL = damp(P.swingL, -sw, 14, dt); P.swingR = damp(P.swingR, swR, 14, dt);
       P.wet = P.swim > 0.4 ? 1 : Math.max(0, P.wet - dt * 0.08);
@@ -1005,7 +1041,7 @@
       Sound.listener(cam.x, cam.z, Math.cos(cam.yaw), -Math.sin(cam.yaw));
       Sound.update({ wind: F.wind[2], rain: F.rain, water: snd.water, grass: W.grassAt(P.x, P.z), marsh: !!W.marsh, speed: P.speed,
         wade: wet && P.mode === 0 && P.swim < 0.5 ? 1 : 0, swim: P.swim, slide: P.mode === 1 ? clamp(Math.hypot(P.vx, P.vz) / 6, 0, 1) : 0, slideWet: wet, dusk: F.warm,
-        fight: Boss && Boss.engaged() ? (bossB.p2 ? 2 : 1) : 0 });
+        fight: Boss && Boss.engaged() ? (bossB.p2 ? 2 : 1) : 0, charge: P.charging ? 0.15 + 0.85 * smoothstep(0, CHG.full, P.chg) : 0 });
     }
 
     let petalAcc = 0, rainAcc = 0, fluffAcc = 0;
@@ -1184,6 +1220,10 @@
         const m = MOVES[P.combo], gw = m.slam ? (P.slashT < SLAM.hang ? P.glow : 1 - smoothstep(SLAM.hit, SLAM.hit + 0.2, P.slashT)) : 0;
         return { rel: P.so, px: 0, pz: 0, y: 0.64 + swordRise(m, P.so), back: m.slam ? 0.28 : 0, elev: m.slam ? swordElev(P.slashT) : 0, glow: gw, tas: Math.sign(m.a1 - m.a0) * 0.9 };
       }
+      if (P.charging) {
+        // 蓄力：剑慢慢举过头顶，越蓄越亮，蓄满后微微发颤
+        return { rel: P.so + (P.chgFull ? Math.sin(T * 47) * 0.03 : 0), px: 0, pz: 0, y: 0.64, back: 0.28, elev: chgElev(), glow: P.glow, tas: 0.9 };
+      }
       if (P.guardAmt > 0.25 || P.parryFx > 0.05) {
         // 格挡架势：剑斜横在身前；完美格挡那一下剑往上一挑、亮一下
         const f = P.parryFx * P.parryFx, g = Math.min(1, P.guardAmt * 1.3);
@@ -1320,7 +1360,7 @@
     function swordElev(t) {
       // 跳劈的剑仰角：0 水平朝前，正值往上抬，过 π/2 就举到脑后
       const C = SLAM;
-      if (t < C.apex) return 2.2 * smoothstep(0, C.apex, t);
+      if (t < C.apex) return lerp(P.slamE0, 2.2, smoothstep(0, C.apex, t));   // 蓄力后起跳时剑已经举着
       if (t < C.hang) return 2.2 + 0.45 * smoothstep(C.apex, C.hang, t);
       if (t < C.hit) { const k = (t - C.hang) / (C.hit - C.hang); return 2.65 - 3.07 * k * k; }
       return -0.42 * (1 - smoothstep(C.hold, MOVES[3].dur, t));
@@ -1330,9 +1370,35 @@
       const A = swordAngle(), c = Math.cos(e);
       return [P.x - Math.sin(A) * 0.28 - Math.cos(A) * c * r, P.y + P.hop + P.bob + 0.64 + Math.sin(e) * r, P.z - Math.cos(A) * 0.28 + Math.sin(A) * c * r];
     }
+    const chgElev = () => 2.35 * smoothstep(0, 0.22, P.chg);
+    function chargeFx(dt) {
+      // 蓄力：光点往剑上聚，脚边的尘和草叶被吸过来，草被气压得往外倒
+      const lv = Math.min(1, P.chg / CHG.full), e = chgElev(), gy = Math.max(W.heightAt(P.x, P.z), WL);
+      P.chgAcc += dt * (18 + 50 * lv);
+      while (P.chgAcc > 1) {
+        P.chgAcc--;
+        const b = bladeAt(e, rnd(0.6, 1.6)), d = rnd(0.3, 0.6), a1 = rnd(0, TAU), a2 = rnd(-1, 1);
+        const ox = Math.cos(a1) * d, oy = a2 * d * 0.6, oz = Math.sin(a1) * d, life = rnd(0.18, 0.3), gold = P.chgFull && Math.random() < 0.4;
+        emit({ x: b[0] + ox, y: b[1] + oy, z: b[2] + oz, vx: -ox / life, vy: -oy / life, vz: -oz / life, life, size: rnd(0.04, 0.07) * (1 + lv * 0.5), r: gold ? 2.6 : 1.5, g: gold ? 2.1 : 2.1, b: gold ? 1.2 : 2.8, a: 0.9, type: 5, grav: 0, drag: 0 });
+        if (Math.random() < 0.45) {
+          const a = rnd(0, TAU), r = rnd(1.1, 1.9), l2 = rnd(0.35, 0.5);
+          emit({ x: P.x + Math.cos(a) * r, y: gy + rnd(0.05, 0.3), z: P.z + Math.sin(a) * r, vx: -Math.cos(a) * r / l2, vy: rnd(0.4, 1.2), vz: -Math.sin(a) * r / l2, life: l2, size: rnd(0.05, 0.09), r: 0.95, g: 0.88, b: 0.7, a: 0.3 + 0.3 * lv, type: 5, grav: 0, drag: 0 });
+        }
+      }
+      P.chgStamp -= dt;
+      if (P.chgStamp < 0 && P.swim < 0.3) { P.chgStamp = 0.12; stamp(P.x, P.z, 1.1 + 0.5 * lv, 3, 0, 0, 2 + 4 * lv, 0); }
+    }
+    function chargeFull() {
+      // 蓄满：剑尖一闪，脚下一圈金光，“叮”一声
+      const b = bladeAt(chgElev(), 1.5);
+      emit({ x: b[0], y: b[1], z: b[2], life: 0.28, size: 1.0, r: 2.6, g: 2.3, b: 1.7, a: 2.2, type: 7, grav: 0, drag: 0, rot: rnd(0, 0.6) });
+      waves.push({ x: P.x, z: P.z, r: 0.2, t: 0, ph: 0, k: 0.55, id: -2, tint: 2, sp: 0.55, deco: true });
+      FX.flash = Math.max(FX.flash, 0.12); FX.fc = [1, 0.9, 0.7]; P.sqV += 1.2;
+      Sound.play('chargeFull', P.x, P.z, 1);
+    }
     function slamCharge(k) {
       // 滞空蓄力：剑身越来越亮，光点往剑上聚
-      P.glow = smoothstep(0, 0.8, k);
+      P.glow = Math.max(P.slamPow, smoothstep(0, 0.8, k));
       const e = swordElev(P.slashT);
       for (let i = 0; i < 3; i++) {
         const b = bladeAt(e, rnd(0.65, 1.6)), d = rnd(0.25, 0.5), a1 = rnd(0, TAU), a2 = rnd(-1, 1);
@@ -1580,8 +1646,9 @@
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     });
     addEventListener('keyup', (e) => { keys[e.code] = false; });
-    addEventListener('blur', () => { for (const k in keys) keys[k] = false; ms.guard = false; joy.guard = false; });
-    addEventListener('mouseup', (e) => { if (e.button === 2) ms.guard = false; });
+    addEventListener('blur', () => { for (const k in keys) keys[k] = false; ms.guard = ms.atk = false; joy.guard = joy.atk = false; });
+    addEventListener('mouseup', (e) => { if (e.button === 2) ms.guard = false; if (e.button === 0) ms.atk = false; });
+    canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // 中键不触发浏览器的自动滚动
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.distT = clamp(cam.distT * (1 + e.deltaY * 0.0012), 10, 34); }, { passive: false });
     // 手机竖拿时整页转成横屏；触点从屏幕坐标换回游戏坐标
@@ -1598,14 +1665,23 @@
     const drag = { id: null, x: 0, y: 0, moved: 0, pinch: null };
     const pts = new Map();
     canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse') { ms.guard = (e.buttons & 2) !== 0; if (e.button === 2) return; }   // 右键按住是格挡
+      if (e.pointerType === 'mouse') {
+        // 鼠标：左键点按出剑、按住蓄力、松手跳劈；右键按住格挡；中键拖动转镜头、点水面起涟漪
+        ms.guard = (e.buttons & 2) !== 0;
+        if (e.button === 0) { act.slash = true; ms.atk = true; return; }
+        if (e.button !== 1) return;
+      }
       const q = loc(e.clientX, e.clientY);
       pts.set(e.pointerId, q);
       if (pts.size === 2) { const [a, b] = [...pts.values()]; drag.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.distT }; }
       if (drag.id === null) { drag.id = e.pointerId; drag.x = q[0]; drag.y = q[1]; drag.moved = 0; canvas.setPointerCapture(e.pointerId); }
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'mouse') ms.guard = (e.buttons & 2) !== 0;
+      if (e.pointerType === 'mouse') {
+        ms.guard = (e.buttons & 2) !== 0;
+        // 已经按着别的键时再按或松左键，浏览器只发 pointermove
+        if (e.button === 0) { const on = (e.buttons & 1) !== 0; if (on && !ms.atk) act.slash = true; ms.atk = on; }
+      }
       if (!pts.has(e.pointerId)) return;
       const q = loc(e.clientX, e.clientY);
       pts.set(e.pointerId, q);
@@ -1616,7 +1692,7 @@
       if (drag.moved > 6) { cam.yawT -= dx * 0.006; cam.yaw -= dx * 0.006; }
     });
     const endPtr = (e) => {
-      if (e.pointerType === 'mouse') { ms.guard = (e.buttons & 2) !== 0; if (e.button === 2) return; }
+      if (e.pointerType === 'mouse') { ms.guard = (e.buttons & 2) !== 0; if (e.button === 0) ms.atk = false; if (e.button === 0 || e.button === 2) return; }
       pts.delete(e.pointerId);
       if (pts.size < 2) drag.pinch = null;
       if (e.pointerId !== drag.id) return;
@@ -1649,7 +1725,10 @@
     stick.addEventListener('pointermove', moveStick);
     const endStick = (e) => { if (e.pointerId !== stickId) return; stickId = null; joy.x = joy.y = 0; joy.run = false; knob.style.transform = ''; };
     stick.addEventListener('pointerup', endStick); stick.addEventListener('pointercancel', endStick);
-    $('bSlash').addEventListener('pointerdown', (e) => { e.preventDefault(); act.slash = true; });
+    // 触屏「剑」：点按出剑，按住蓄力，松手跳劈
+    const bS = $('bSlash'), sUp = () => { joy.atk = false; };
+    bS.addEventListener('pointerdown', (e) => { e.preventDefault(); act.slash = true; joy.atk = true; try { bS.setPointerCapture(e.pointerId); } catch (er) { /* 没有捕获也能用 */ } });
+    bS.addEventListener('pointerup', sUp); bS.addEventListener('pointercancel', sUp); bS.addEventListener('lostpointercapture', sUp);
     $('bSlide').addEventListener('pointerdown', (e) => { e.preventDefault(); act.slide = true; });
     const bG = $('bGuard'), gUp = () => { joy.guard = false; };
     bG.addEventListener('pointerdown', (e) => { e.preventDefault(); joy.guard = true; try { bG.setPointerCapture(e.pointerId); } catch (er) { /* 没有捕获也能用 */ } });
@@ -1693,7 +1772,7 @@
     let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0, timeScale = 1;
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
-    if (!coarse) toast('WASD 走动 · 空格挥剑 · K 肚皮滑行 · L 格挡', 4.5);
+    if (!coarse) toast('WASD 走动 · 空格或左键挥剑，按住蓄力 · K 滑行 · L 或右键格挡', 4.5);
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
