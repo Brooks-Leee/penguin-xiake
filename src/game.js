@@ -44,6 +44,7 @@
   requestAnimationFrame(() => setTimeout(() => { try { start(); } catch (e) { finishModelSetup(e); console.error(e); fail('出错了：' + e.message); } }, 40));
 
   function start() {
+    document.body.dataset.map = MAP;
     const W = buildWorld();
     const N = WORLD.n;
     const models = new Set();
@@ -97,7 +98,12 @@
     const QUEST_KILLS = 7;
     let bossWarp = false;
     if (W.marsh) DEFS += '#define MARSH\n';
-    $('title').querySelector('span').textContent = W.marsh ? W.name : W.name + ' · 任务：击杀 0/' + QUEST_KILLS + ' 只前往 Boss 关';
+    $('title').querySelector('span').textContent = W.name;
+    $('timeLabel').textContent = W.marsh ? '夕阳高度' : '时辰';
+    if (!W.marsh) {
+      $('foeCount').textContent = '任务：击杀 0/' + QUEST_KILLS + ' 只前往 Boss 关';
+      $('foeCount').hidden = false;
+    }
 
     // ---------- 纹理与渲染目标 ----------
     const worldTex = GLU.tex(N, N, gl.RGBA16F, gl.RGBA, gl.FLOAT, W.tex);
@@ -583,11 +589,13 @@
       for (let i = 0; i < 8; i++) { const a = rnd(0, TAU); emit({ x: e.x, y: g + 0.15, z: e.z, vx: Math.cos(a) * rnd(1, 2.5), vy: rnd(1.5, 3.5), vz: Math.sin(a) * rnd(1, 2.5), life: rnd(1.5, 2.5), size: rnd(0.05, 0.08), r: cc[0], g: cc[1], b: cc[2], type: 2, st: 1, grav: 5, drag: 1, rot: rnd(0, TAU), vr: rnd(-8, 8) }); }
       e.pop = 0; e.respawn = rnd(7, 11); P.kills++;
       Sound.play('foePoof', e.x, e.z);
+      const count = $('foeCount');
+      count.hidden = false;
       if (W.marsh) {
-        $('title').querySelector('span').textContent = W.name + ' · 击退 ' + P.kills + ' 只';
+        count.textContent = '击退 ' + P.kills + ' 只';
       } else {
         const done = Math.min(P.kills, QUEST_KILLS);
-        $('title').querySelector('span').textContent = W.name + ' · 任务：击杀 ' + done + '/' + QUEST_KILLS + ' 只前往 Boss 关';
+        count.textContent = '任务：击杀 ' + done + '/' + QUEST_KILLS + ' 只前往 Boss 关';
         if (!bossWarp && P.kills >= QUEST_KILLS) {
           bossWarp = true;
           banner('任务完成', '已击杀 ' + QUEST_KILLS + ' 只怪物，即将前往 Boss 关…', 2.4);
@@ -1634,31 +1642,61 @@
       $('pops').appendChild(el); setTimeout(() => el.remove(), 1300);
     }
     function banner(title, sub, sec) { const b = $('banner'); b.querySelector('b').textContent = title; b.querySelector('span').textContent = sub || ''; b.classList.add('on'); ui.bannerT = sec; }
-    const hud = { b: $('bossHud'), bHp: $('bHp'), bLag: $('bLag'), bPost: $('bPost'), p: $('pHud'), pHp: $('pHp'), pLag: $('pLag'), bOn: false, pOn: false, bl: 1, pl: 1, bv: '', pv: '' };
+    const hud = {
+      b: $('bossHud'), bHp: $('bHp'), bLag: $('bLag'), bPost: $('bPost'),
+      bHealth: $('bHealth'), bStance: $('bStance'), bState: $('bState'),
+      p: $('pHud'), pHp: $('pHp'), pLag: $('pLag'), pHealth: $('pHealth'), route: $('routeHint'),
+      bOn: false, pOn: false, bl: 1, pl: 1, bv: '', pv: '',
+    };
     function updateHud(dt) {
       if (ui.bannerT > 0) { ui.bannerT -= dt; if (ui.bannerT <= 0) $('banner').classList.remove('on'); }
       const bOn = !!Boss && Boss.showBar();
-      if (bOn !== hud.bOn) { hud.bOn = bOn; hud.b.classList.toggle('on', bOn); document.body.classList.toggle('boss', bOn); hud.bl = bOn ? bossB.hp / bossB.max : 1; }
+      const routeHidden = bossB?.state !== 'sleep';
+      if (hud.route.hidden !== routeHidden) hud.route.hidden = routeHidden;
+      if (bOn !== hud.bOn) {
+        hud.bOn = bOn;
+        hud.b.classList.toggle('on', bOn);
+        hud.b.setAttribute('aria-hidden', String(!bOn));
+        document.body.classList.toggle('boss', bOn);
+        hud.bl = bOn ? bossB.hp / bossB.max : 1;
+      }
       if (bOn) {
         const f = clamp(bossB.hp / bossB.max, 0, 1), po = clamp(bossB.post / 100, 0, 1);
         hud.bl = hud.bl > f ? Math.max(f, hud.bl - dt * 0.45) : f;
         const v = f.toFixed(3) + hud.bl.toFixed(3) + po.toFixed(3) + bossB.state + bossB.p2;
         if (v !== hud.bv) {
           hud.bv = v; hud.bHp.style.transform = 'scaleX(' + f + ')'; hud.bLag.style.transform = 'scaleX(' + hud.bl + ')'; hud.bPost.style.transform = 'scaleX(' + po + ')';
-          hud.b.classList.toggle('hot', po > 0.75 || bossB.state === 'broken'); hud.b.classList.toggle('rage', !!bossB.p2);
+          hud.b.classList.toggle('hot', po > 0.75 || bossB.state === 'broken');
+          hud.b.classList.toggle('rage', !!bossB.p2);
+          hud.bHealth.setAttribute('aria-valuenow', String(Math.round(f * 100)));
+          hud.bStance.setAttribute('aria-valuenow', String(Math.round(po * 100)));
+          const state = bossB.state === 'broken' ? '破防' : bossB.p2 ? '狂暴' : '';
+          hud.bState.textContent = state;
+          hud.bState.hidden = !state;
         }
       }
       const pOn = bOn || P.hp < 99.5 || P.dead;
-      if (pOn !== hud.pOn) { hud.pOn = pOn; hud.p.classList.toggle('on', pOn); }
+      if (pOn !== hud.pOn) {
+        hud.pOn = pOn;
+        hud.p.classList.toggle('on', pOn);
+        hud.p.setAttribute('aria-hidden', String(!pOn));
+      }
       if (pOn) {
         const f = clamp(P.hp / 100, 0, 1);
         hud.pl = hud.pl > f ? Math.max(f, hud.pl - dt * 0.5) : f;
         const v = f.toFixed(3) + hud.pl.toFixed(3);
-        if (v !== hud.pv) { hud.pv = v; hud.pHp.style.transform = 'scaleX(' + f + ')'; hud.pLag.style.transform = 'scaleX(' + hud.pl + ')'; hud.p.classList.toggle('low', f < 0.3); }
+        if (v !== hud.pv) {
+          hud.pv = v;
+          hud.pHp.style.transform = 'scaleX(' + f + ')';
+          hud.pLag.style.transform = 'scaleX(' + hud.pl + ')';
+          hud.p.classList.toggle('low', f < 0.3);
+          hud.pHealth.setAttribute('aria-valuenow', String(Math.round(f * 100)));
+        }
       }
     }
     addEventListener('keydown', (e) => {
-      if (e.target && e.target.tagName === 'INPUT') return;
+      if (e.defaultPrevented || e.target?.matches?.('input')) return;
+      if (e.code === 'Space' && e.target?.matches?.('button, summary')) return;
       if (!keys[e.code]) {
         if (e.code === 'KeyJ') act.slash = true;
         if (e.code === 'Space' || e.code === 'KeyK') act.slide = true;
@@ -1739,7 +1777,7 @@
     const moveStick = (e) => {
       if (e.pointerId !== stickId) return;
       const q = loc(e.clientX, e.clientY);
-      let dx = q[0] - sc[0], dy = q[1] - sc[1]; const l = Math.hypot(dx, dy), m = 46;
+      let dx = q[0] - sc[0], dy = q[1] - sc[1]; const l = Math.hypot(dx, dy), m = (stick.clientWidth - knob.offsetWidth) / 2;
       if (l > m) { dx *= m / l; dy *= m / l; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
       joy.x = dx / m; joy.y = -dy / m; joy.run = l > m * 1.25;
@@ -1760,7 +1798,19 @@
 
     // ---------- 设置面板 ----------
     const save = () => store.set('pxs', JSON.stringify({ blur: S.blur, band: S.band, sat: S.sat, time: S.time, mtime: S.mtime, wind: S.wind, vol: S.vol, music: S.music }));
-    $('gear').addEventListener('click', () => { const p = $('panel'); p.hidden = !p.hidden; $('gear').setAttribute('aria-expanded', String(!p.hidden)); });
+    const panel = $('panel'), gear = $('gear'), closePanel = $('closePanel');
+    function showSettings(open) {
+      panel.hidden = !open;
+      gear.setAttribute('aria-expanded', String(open));
+      (open ? closePanel : gear).focus();
+    }
+    gear.addEventListener('click', () => showSettings(panel.hidden));
+    closePanel.addEventListener('click', () => showSettings(false));
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || panel.hidden) return;
+      e.preventDefault();
+      showSettings(false);
+    });
     // 时辰滑块：池塘里是一整天，芦苇荡里只管夕阳高低
     const SLIDERS = [['sBlur', 'blur'], ['sBand', 'band'], ['sSat', 'sat'], ['sTime', W.marsh ? 'mtime' : 'time'], ['sWind', 'wind'], ['sVol', 'vol']];
     for (const [id, key] of SLIDERS) {
@@ -1790,8 +1840,7 @@
     let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0, timeScale = 1;
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
-    if (!coarse) toast('WASD 走动 · 左键挥剑，长按蓄力跳劈 · 空格滑行 · 右键格挡', 4.5);
-    else if (!W.marsh) toast('任务：击杀 ' + QUEST_KILLS + ' 只怪物前往 Boss 关', 4.5);
+    if (coarse && !W.marsh) toast('任务：击杀 ' + QUEST_KILLS + ' 只怪物前往 Boss 关', 4.5);
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
