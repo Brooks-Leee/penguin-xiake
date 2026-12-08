@@ -1696,7 +1696,7 @@
       }
     }
     addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || portraitBlocked || !panel.hidden || e.target?.matches?.('input')) return;
+      if (e.defaultPrevented || !panel.hidden || e.target?.matches?.('input')) return;
       if (e.code === 'Space' && e.target?.matches?.('button, summary')) return;
       if (!keys[e.code]) {
         if (e.code === 'Space') act.slide = true;
@@ -1715,6 +1715,21 @@
     canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // 中键不触发浏览器的自动滚动
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.distT = clamp(cam.distT * (1 + e.deltaY * 0.0012), 10, 34); }, { passive: false });
+    // 手机竖拿时整页自动横屏渲染；触点从屏幕坐标换回游戏坐标
+    const app = $('app');
+    let ROT = false;
+    function orient() {
+      const touch = coarse || document.body.classList.contains('touch');
+      ROT = touch && innerHeight > innerWidth * 1.05;
+      app.style.setProperty('--vw', innerWidth + 'px'); app.style.setProperty('--vh', innerHeight + 'px');
+      document.body.classList.toggle('rot', ROT);
+      if (touch && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+    }
+    if (coarse) document.body.classList.add('touch');
+    addEventListener('touchstart', () => { document.body.classList.add('touch'); orient(); }, { once: true, passive: true });
+    addEventListener('resize', orient); addEventListener('orientationchange', () => setTimeout(orient, 150));
+    orient();
+    const loc = (x, y) => (ROT ? [y, innerWidth - x] : [x, y]);
     const drag = { id: null, x: 0, y: 0, moved: 0, pinch: null };
     const pts = new Map();
     canvas.addEventListener('pointerdown', (e) => {
@@ -1724,7 +1739,7 @@
         if (e.button === 0) { act.slash = true; ms.atk = true; return; }
         if (e.button !== 1) return;
       }
-      const q = [e.clientX, e.clientY];
+      const q = loc(e.clientX, e.clientY);
       pts.set(e.pointerId, q);
       if (pts.size === 2) { const [a, b] = [...pts.values()]; drag.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.distT }; }
       if (drag.id === null) { drag.id = e.pointerId; drag.x = q[0]; drag.y = q[1]; drag.moved = 0; canvas.setPointerCapture(e.pointerId); }
@@ -1736,7 +1751,7 @@
         if (e.button === 0) { const on = (e.buttons & 1) !== 0; if (on && !ms.atk) act.slash = true; ms.atk = on; }
       }
       if (!pts.has(e.pointerId)) return;
-      const q = [e.clientX, e.clientY];
+      const q = loc(e.clientX, e.clientY);
       pts.set(e.pointerId, q);
       if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); cam.distT = clamp(drag.pinch.dist * (drag.pinch.d / d), 10, 34); drag.moved = 99; return; }
       if (e.pointerId !== drag.id) return;
@@ -1749,7 +1764,7 @@
       if (pts.size < 2) drag.pinch = null;
       if (e.pointerId !== drag.id) return;
       drag.id = null;
-      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(e.clientX, e.clientY);
+      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(...loc(e.clientX, e.clientY));
     };
     canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
     function clickAt(cx, cy) {
@@ -1765,10 +1780,10 @@
     // 触屏摇杆与按钮
     const stick = $('stick'), knob = $('knob');
     let stickId = null, sc = [0, 0];
-    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = [r.left + r.width / 2, r.top + r.height / 2]; moveStick(e); });
+    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = loc(r.left + r.width / 2, r.top + r.height / 2); moveStick(e); });
     const moveStick = (e) => {
       if (e.pointerId !== stickId) return;
-      const q = [e.clientX, e.clientY];
+      const q = loc(e.clientX, e.clientY);
       let dx = q[0] - sc[0], dy = q[1] - sc[1]; const l = Math.hypot(dx, dy), m = (stick.clientWidth - knob.offsetWidth) / 2;
       if (l > m) { dx *= m / l; dy *= m / l; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -1812,26 +1827,6 @@
       showSettings(false);
     });
 
-    const landscapeNotice = $('landscapeNotice');
-    const app = $('app');
-    let portraitBlocked = false;
-    function orient() {
-      const blocked = document.body.classList.contains('touch') && innerHeight > innerWidth;
-      if (portraitBlocked === blocked) return;
-      portraitBlocked = blocked;
-      if (blocked) {
-        if (!panel.hidden) showSettings(false, null);
-        clearHeldInputs();
-        endStick({ pointerId: stickId });
-        act.slash = act.slide = false;
-      }
-      app.inert = blocked;
-      landscapeNotice.hidden = !blocked;
-    }
-    if (coarse) document.body.classList.add('touch');
-    addEventListener('touchstart', () => { document.body.classList.add('touch'); orient(); }, { once: true, passive: true });
-    addEventListener('resize', orient);
-    orient();
     // 时辰滑块：池塘里是一整天，芦苇荡里只管夕阳高低
     const SLIDERS = [['sBlur', 'blur'], ['sBand', 'band'], ['sSat', 'sat'], ['sTime', W.marsh ? 'mtime' : 'time'], ['sWind', 'wind'], ['sVol', 'vol']];
     for (const [id, key] of SLIDERS) {
@@ -1864,7 +1859,6 @@
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
-      if (portraitBlocked) { requestAnimationFrame(frame); return; }
       if (hitStop > 0) { hitStop -= dt; dt *= 0.08; }
       // 慢动作：开头最慢，最后一段缓缓回到正常速度
       const rd = Math.min(0.05, raw);
