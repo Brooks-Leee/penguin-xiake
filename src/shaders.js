@@ -914,22 +914,27 @@ void main(){
     float side=dot(q,vec2(sin(h),cos(h)))>0.0?q.x*cos(h)-q.y*sin(h):r;
     d=max(r-uZK.z,side); fill=r/uZK.z;
   } else { d=max(abs(p.x)-uZK.y,max(-p.y,p.y-uZK.z)); fill=p.y/uZK.z; }
-  float aa=max(fwidth(d),0.004)*1.5;
+  // 干净利落：实心细边线 + 平整的半透明红底 + 一道锐利的推进线，都用像素宽度抗锯齿，亮度压在辉光阈值下，只有落刀那一下闪亮
+  float aa=fwidth(d)*0.75+1e-4;
   float inside=1.0-smoothstep(-aa,aa,d);
-  float rim=exp(-pow(d/0.055,2.0));
-  float prog=uZP.x;
-  float done=inside*(1.0-smoothstep(prog-0.015,prog+0.015,fill));
-  float front=inside*exp(-pow((fill-prog)*16.0,2.0))*step(0.001,prog)*step(prog,0.995);
-  float pulse=0.7+0.3*sin(uTime*16.0);
-  float st=uZP.z>0.5?step(0.55,fract((vWP.x+vWP.z)*1.3-uTime*1.8))*inside:0.0;
+  float prog=uZP.x, fa=fwidth(fill)*0.75+1e-5;
+  float done=inside*(1.0-smoothstep(prog-fa,prog+fa,fill));
+  float edge=inside*(1.0-smoothstep(0.05-aa,0.05+aa,-d));
+  float fl=0.03/uZK.z;
+  float front=inside*(1.0-smoothstep(fl-fa,fl+fa,abs(fill-prog)))*step(0.02,prog)*step(prog,0.985);
+  float dz=uZP.z;
+  float edge2=dz*inside*(1.0-smoothstep(0.025-aa,0.025+aa,abs(-d-0.17)));
+  float sv=(vWP.x+vWP.z)*1.5-uTime*1.4, sw=fwidth(sv)*0.75+1e-4, tri=abs(fract(sv)-0.5);
+  float st=dz*inside*(1.0-smoothstep(0.22-sw,0.22+sw,tri));
+  float fx=uZP.w*inside;
   if(uPass<0.5){
-    float m=clamp(inside*0.28+done*0.3+st*0.15+rim*0.4+uZP.w*inside*0.4,0.0,0.85)*uZP.y;
-    vec3 tint=uZP.z>0.5?vec3(0.75,0.12,0.16):vec3(1.0,0.26,0.2);
+    float m=clamp(inside*0.3+done*0.28+st*0.12+fx*0.3,0.0,0.85)*uZP.y;
+    vec3 tint=dz>0.5?vec3(0.62,0.08,0.12):vec3(1.0,0.2,0.15);
     o=vec4(mix(vec3(1.0),tint,m),1.0);
   } else {
-    float a=(rim*1.1+front*0.9*pulse+done*0.1+st*0.12+uZP.w*inside*0.9)*uZP.y;
-    vec3 c=uZP.z>0.5?vec3(1.3,0.03,0.08):vec3(1.5,0.1,0.04);
-    o=vec4(c*a,0.0);
+    vec3 cE=dz>0.5?vec3(0.95,0.05,0.12):vec3(1.0,0.17,0.08), cF=vec3(1.0,0.5,0.3);
+    vec3 c=cE*(edge*0.95+edge2*0.6+inside*0.03+done*0.12+st*0.08)+cF*front*1.0+cE*fx*1.1;
+    o=vec4(c*uZP.y,0.0);
   }
 }
 `;
