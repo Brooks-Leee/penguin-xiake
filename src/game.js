@@ -34,8 +34,8 @@
   };
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 无存储也能玩 */ } } };
   const params = new URLSearchParams(location.search);
-  const coarse = matchMedia('(pointer: coarse)').matches;
-  let qName = params.get('q') || store.get('pxq') || (coarse ? 'low' : 'mid');
+  const coarse = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && navigator.maxTouchPoints > 0) || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  let qName = params.get('q') || store.get('pxq') || 'mid';
   if (!QUAL[qName]) qName = 'mid';
   const S = { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, rain: false, vol: 0.75, music: true };
   try { Object.assign(S, JSON.parse(store.get('pxs') || '{}')); } catch (e) { /* 忽略坏存档 */ }
@@ -1672,6 +1672,7 @@
       ROT = touch && innerHeight > innerWidth * 1.05;
       app.style.setProperty('--vw', innerWidth + 'px'); app.style.setProperty('--vh', innerHeight + 'px');
       document.body.classList.toggle('rot', ROT);
+      if (touch && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
     }
     orient(); addEventListener('resize', orient); addEventListener('orientationchange', () => setTimeout(orient, 150));
     const loc = (x, y) => (ROT ? [y, innerWidth - x] : [x, y]);

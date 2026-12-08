@@ -23,10 +23,11 @@ body.rot #app{width:var(--vh);height:var(--vw);transform-origin:0 0;transform:tr
 #title{position:fixed;left:max(16px,env(safe-area-inset-left));top:max(14px,env(safe-area-inset-top));padding:9px 15px;display:flex;align-items:baseline;gap:10px;pointer-events:none}
 #title b{font-size:17px;font-weight:600;letter-spacing:.04em}
 #title span{color:var(--dim);font-size:13px}
-#gear{position:fixed;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));height:40px;padding:0 16px;color:var(--ink);font:inherit;cursor:pointer}
+#gear{position:fixed;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));height:40px;padding:0 16px;color:var(--ink);font:inherit;cursor:pointer;z-index:31}
 #gear:focus-visible,#panel button:focus-visible,#panel input:focus-visible,.tbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#panel{position:fixed;right:max(16px,env(safe-area-inset-right));top:calc(max(14px,env(safe-area-inset-top)) + 50px);width:min(280px,calc(100vw - 32px));padding:14px 16px 12px;display:grid;gap:10px;transition:opacity .25s ease}
+#panel{position:fixed;right:max(16px,env(safe-area-inset-right));top:calc(max(14px,env(safe-area-inset-top)) + 50px);width:min(280px,calc(100% - 32px));max-height:calc(100% - max(14px,env(safe-area-inset-top)) - 64px);padding:14px 16px 12px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;z-index:30;background:rgba(14,20,22,.78);transition:opacity .25s ease}
 #panel[hidden]{display:none}
+#panel>*{flex-shrink:0}
 #panel label{display:grid;grid-template-columns:5.2em minmax(0,1fr);align-items:center;gap:10px;color:var(--dim);font-size:13px}
 #panel input[type=range]{width:100%;accent-color:var(--accent);height:28px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--dim);font-size:13px}
@@ -46,7 +47,7 @@ body.boss #toast{top:max(104px,calc(env(safe-area-inset-top) + 92px))}
 #load{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 50% 45%,#2c3d33,#141c19);color:var(--dim);font-size:15px;letter-spacing:.08em;transition:opacity .6s ease}
 #load.gone{opacity:0;pointer-events:none}
 #load.err{color:#ffd9c2;padding:24px;text-align:center;letter-spacing:0}
-#touchUI{display:none}
+#touchUI{display:none;position:relative;z-index:10}
 body.touch #touchUI{display:block}
 body.touch #help{display:none}
 #stick{position:fixed;left:max(22px,env(safe-area-inset-left));bottom:max(26px,env(safe-area-inset-bottom));width:128px;height:128px;border-radius:50%;touch-action:none}
