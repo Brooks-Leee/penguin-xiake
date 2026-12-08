@@ -9,7 +9,7 @@
 </head>
 <body>
 <div id="app">
-<canvas id="c" aria-label="企鹅侠客游戏画面"></canvas>
+<canvas id="c" tabindex="-1" aria-label="企鹅侠客游戏画面"></canvas>
 <header id="location-hud">
   <div id="title"><b aria-label="企鹅侠客">企鹅<br>侠客</b><span>小池塘</span></div>
   <p id="foeCount" hidden></p>
@@ -20,40 +20,44 @@
   </div>
 </header>
 <button id="gear" type="button" class="hud-button" aria-expanded="false" aria-controls="panel"><i class="tuning-icon" aria-hidden="true"></i>设置</button>
+<div id="settingsBackdrop" aria-hidden="true" hidden></div>
 <aside id="panel" aria-label="游戏设置" hidden>
   <div class="panel-heading"><h2>设置</h2><button id="closePanel" type="button" aria-label="关闭设置">×</button></div>
-  <div class="panel-section">
-    <div class="row"><span id="mapLabel">地图</span><div class="seg" role="group" aria-labelledby="mapLabel"><button data-map="pond">小池塘</button><button data-map="marsh">芦苇荡</button></div></div>
-    <div class="row"><span id="qualityLabel">画质</span><div class="seg" role="group" aria-labelledby="qualityLabel"><button data-q="low">低</button><button data-q="mid">中</button><button data-q="high">高</button></div></div>
+  <div id="panelScroll" tabindex="0" role="region" aria-label="设置选项">
+    <div class="panel-section">
+      <div class="row"><span id="mapLabel">地图</span><div class="seg" role="group" aria-labelledby="mapLabel"><button data-map="pond">小池塘</button><button data-map="marsh">芦苇荡</button></div></div>
+      <div class="row"><span id="qualityLabel">画质</span><div class="seg" role="group" aria-labelledby="qualityLabel"><button data-q="low">低</button><button data-q="mid">中</button><button data-q="high">高</button></div></div>
+    </div>
+    <div class="panel-section">
+      <label for="sTime"><span id="timeLabel">时辰</span><input id="sTime" type="range" min="0" max="1" step="0.005"></label>
+      <label for="sWind">风力<input id="sWind" type="range" min="0" max="2" step="0.01"></label>
+      <label for="sBlur">移轴虚化<input id="sBlur" type="range" min="0" max="1.8" step="0.01"></label>
+      <label for="sBand">清晰范围<input id="sBand" type="range" min="0.02" max="0.3" step="0.005"></label>
+      <label for="sSat">色彩浓度<input id="sSat" type="range" min="0.7" max="1.7" step="0.01"></label>
+    </div>
+    <div class="panel-section">
+      <label for="sVol">音量<input id="sVol" type="range" min="0" max="1" step="0.01"></label>
+      <div class="row"><label class="tog" for="sMusic"><input id="sMusic" type="checkbox">配乐</label></div>
+    </div>
+    <div class="panel-footer"><span id="fps"></span><button id="reset" type="button">恢复默认</button></div>
   </div>
-  <div class="panel-section">
-    <label for="sTime"><span id="timeLabel">时辰</span><input id="sTime" type="range" min="0" max="1" step="0.005"></label>
-    <label for="sWind">风力<input id="sWind" type="range" min="0" max="2" step="0.01"></label>
-    <label for="sBlur">移轴虚化<input id="sBlur" type="range" min="0" max="1.8" step="0.01"></label>
-    <label for="sBand">清晰范围<input id="sBand" type="range" min="0.02" max="0.3" step="0.005"></label>
-    <label for="sSat">色彩浓度<input id="sSat" type="range" min="0.7" max="1.7" step="0.01"></label>
-  </div>
-  <div class="panel-section">
-    <label for="sVol">音量<input id="sVol" type="range" min="0" max="1" step="0.01"></label>
-    <div class="row"><label class="tog" for="sMusic"><input id="sMusic" type="checkbox">配乐</label></div>
-  </div>
-  <div class="panel-footer"><span id="fps"></span><button id="reset" type="button">恢复默认</button></div>
 </aside>
 <div id="help">
   <details>
     <summary class="hud-button">操作指南</summary>
     <dl class="key-guide">
-      <dt>移动 / 奔跑</dt><dd><kbd>WASD</kbd><kbd>Shift</kbd></dd>
-      <dt>挥剑连招</dt><dd><kbd>空格</kbd><kbd>左键</kbd></dd>
-      <dt>蓄力跳劈</dt><dd>按住挥剑键后松开</dd>
-      <dt>肚皮滑行</dt><dd><kbd>K</kbd></dd>
-      <dt>按住格挡</dt><dd><kbd>L</kbd><kbd>右键</kbd></dd>
+      <dt>跑动</dt><dd><kbd>WASD</kbd></dd>
+      <dt>步行</dt><dd>移动时按住 <kbd>Shift</kbd></dd>
+      <dt>挥剑连招</dt><dd><kbd>左键</kbd></dd>
+      <dt>蓄力跳劈</dt><dd>按住左键后松开</dd>
+      <dt>肚皮滑行</dt><dd><kbd>空格</kbd></dd>
+      <dt>按住格挡</dt><dd><kbd>右键</kbd></dd>
       <dt>缩放镜头</dt><dd><kbd>滚轮</kbd></dd>
       <dt>点水面起涟漪</dt><dd><kbd>中键</kbd></dd>
-      <dt>下雨 / 静音</dt><dd><kbd>R</kbd><kbd>M</kbd></dd>
+      <dt>静音</dt><dd><kbd>M</kbd></dd>
     </dl>
   </details>
-  <div class="quick-keys" aria-hidden="true"><span><kbd>WASD</kbd>移动</span><span><kbd>空格</kbd>挥剑</span><span><kbd>L</kbd>格挡</span></div>
+  <div class="quick-keys" aria-hidden="true"><span><kbd>WASD</kbd>跑</span><span><kbd>Shift</kbd>走</span><span><kbd>左键</kbd>攻击</span><span><kbd>右键</kbd>格挡</span><span><kbd>空格</kbd>滑行</span></div>
 </div>
 <div id="toast" role="status"></div>
 <div id="bossHud" aria-hidden="true">
@@ -73,6 +77,7 @@
 </div>
 <div id="load">正在铺草…</div>
 </div>
+<div id="landscapeNotice" role="status" hidden><b>请将手机横过来</b><span>横屏后继续游戏</span></div>
 <script src="src/core.js"></script>
 <script src="src/shaders.js"></script>
 <script src="src/world.js"></script>

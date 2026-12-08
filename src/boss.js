@@ -377,7 +377,7 @@ function makeBoss(K) {
         if (B.t > 0.25 && !B.roared) {
           B.roared = true; Sound.play('roar', B.x, B.z, 1); redRing(0.8, 1.2); K.cam.shake = Math.max(K.cam.shake, 0.2);
           K.banner('心魔', '黑化的企鹅侠客', 2.4);
-          if (!met) { met = true; K.toast(K.touch() ? '红色范围填满那一刻落刀 · 卡准时机按「挡」就是完美格挡' : '红色范围填满那一刻落刀 · 卡准时机按 L 或右键就是完美格挡', 6); }
+          if (!met) { met = true; K.toast(K.touch() ? '红色范围填满那一刻落刀 · 卡准时机按「挡」就是完美格挡' : '红色范围填满那一刻落刀 · 卡准时机按右键就是完美格挡', 6); }
         }
         if (B.t > 0.35) { B.sitT = 0; B.swT = POSE.idle; B.swR = 4; B.headT = 0; }
         if (B.t > 1.15) startAtk('intro');

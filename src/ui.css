@@ -38,7 +38,7 @@ body[data-map="marsh"] {
 
 button, input { font: inherit; }
 button { color: inherit; cursor: pointer; }
-button:focus-visible, summary:focus-visible, input:focus-visible {
+button:focus-visible, summary:focus-visible, input:focus-visible, #panelScroll:focus-visible {
   outline: 2px solid var(--seal-bright);
   outline-offset: 3px;
 }
@@ -56,17 +56,6 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   --left: max(var(--pad), env(safe-area-inset-left));
 }
 
-body.rot #app {
-  width: var(--vh);
-  height: var(--vw);
-  transform-origin: 0 0;
-  transform: translateX(var(--vw)) rotate(90deg);
-  --top: max(var(--pad), env(safe-area-inset-right));
-  --right: max(var(--pad), env(safe-area-inset-bottom));
-  --bottom: max(var(--pad), env(safe-area-inset-left));
-  --left: max(var(--pad), env(safe-area-inset-top));
-}
-
 #c {
   position: absolute;
   inset: 0;
@@ -78,6 +67,7 @@ body.rot #app {
 }
 
 #c:active { cursor: grabbing; }
+#c:focus { outline: none; }
 
 #app::after {
   content: "";
@@ -197,18 +187,47 @@ body.rot #app {
   box-shadow: 0 12px 36px #16150e69, inset 0 0 0 3px #fffdf44a;
 }
 
+#settingsBackdrop {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  background: #201a1240;
+  touch-action: none;
+}
+
 #panel {
   position: absolute;
   z-index: 6;
   top: calc(var(--top) + 52px);
   right: var(--right);
+  display: flex;
+  flex-direction: column;
   width: min(336px, calc(100cqw - var(--left) - var(--right)));
   max-height: calc(100cqh - var(--top) - var(--bottom) - 52px);
+  overflow: hidden;
+}
+
+#panelScroll {
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 10px 18px 12px;
+  padding: 0 18px 12px;
   scrollbar-width: thin;
+  touch-action: pan-y;
 }
+
+#panelScroll:focus-visible { outline-offset: -2px; }
+
+body.touch #panel {
+  top: var(--top);
+  right: var(--right);
+  width: min(370px, calc(100cqw - var(--left) - var(--right)));
+  max-height: calc(100cqh - var(--top) - var(--bottom));
+}
+
+body.settings-open.touch #touchUI { display: none; }
+body.settings-open #gear { visibility: hidden; }
+
 
 .panel-heading, .panel-footer, .row {
   display: flex;
@@ -216,6 +235,8 @@ body.rot #app {
   justify-content: space-between;
   gap: 10px;
 }
+
+.panel-heading { flex: none; padding: 7px 10px 5px 18px; }
 
 .panel-heading h2 {
   margin: 0;
@@ -226,8 +247,8 @@ body.rot #app {
 }
 
 #closePanel {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -236,7 +257,7 @@ body.rot #app {
 }
 
 .panel-section { padding: 9px 0; border-bottom: 1px solid var(--line); }
-.panel-heading + .panel-section { margin-top: 4px; border-top: 1px solid var(--line); }
+.panel-section:first-child { border-top: 1px solid var(--line); }
 .panel-section > label {
   display: grid;
   grid-template-columns: 5em 1fr;
@@ -503,6 +524,25 @@ body.touch #touchUI { display: block; }
 #load.gone { opacity: 0; pointer-events: none; }
 #load.err { padding: 24px; color: var(--seal); text-align: center; }
 
+#landscapeNotice {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  touch-action: none;
+  background: var(--grain), radial-gradient(ellipse at 50% 38%, var(--sheet), #cfc1a7);
+  color: var(--ink);
+  text-align: center;
+}
+
+#landscapeNotice b { font: 700 28px/1.15 var(--display); }
+#landscapeNotice span { color: var(--ink-muted); }
+
 @container (max-width: 730px) {
   body:not(.boss) #toast { top: calc(var(--top) + 85px); }
   .quick-keys { display: none; }
@@ -515,7 +555,7 @@ body.touch #touchUI { display: block; }
 @container (max-height: 450px) {
   #title span { font-size: clamp(20px, 3.5cqw, 31px); }
   #routeHint { margin-top: 6px; }
-  #panel { padding-block: 7px; }
+  .panel-heading { padding-block: 3px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #toast, #banner, #bossHud, #pHud, #load { transition: none; }

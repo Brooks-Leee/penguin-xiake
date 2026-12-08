@@ -37,7 +37,8 @@
   const coarse = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && navigator.maxTouchPoints > 0) || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   let qName = params.get('q') || store.get('pxq') || 'mid';
   if (!QUAL[qName]) qName = 'mid';
-  const S = { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, rain: false, vol: 0.75, music: true };
+  const DEFAULT_SETTINGS = { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, vol: 0.75 };
+  const S = { ...DEFAULT_SETTINGS, rain: false, music: true };
   try { Object.assign(S, JSON.parse(store.get('pxs') || '{}')); } catch (e) { /* 忽略坏存档 */ }
   S.rain = false;
 
@@ -808,10 +809,10 @@
       const ground = W.heightAt(P.x, P.z);
       const depth = WL - ground;
       P.swim = damp(P.swim, smoothstep(0.3, 0.52, depth), 5, dt);
-      const running = keys.ShiftLeft || keys.ShiftRight || joy.run;
+      const running = !keys.ShiftLeft && !keys.ShiftRight;
       P.slideCD -= dt;
-      // 格挡：按住 L / 右键 / 触屏「挡」；刚按下的 0.2 秒是完美格挡的窗口，连按太快窗口会缩短
-      const gHeld = !lock && (keys.KeyL || ms.guard || joy.guard) && P.swim < 0.5 && P.mode === 0;
+      // 格挡：按住右键 / 触屏「挡」；刚按下的 0.2 秒是完美格挡的窗口，连按太快窗口会缩短
+      const gHeld = !lock && (ms.guard || joy.guard) && P.swim < 0.5 && P.mode === 0;
       if (gHeld && !P.gPrev) {
         if (slashing() && !airborne()) { P.slashT = P.slashDur; P.spin = wrapAngle(P.spin); P.hop = 0; P.slashQ = 0; }
         if (!slashing()) { P.parryWin = T - P.gLast > 0.32 ? 0.2 : 0.1; P.gLast = T; Sound.play('guard', P.x, P.z, 0.8); }
@@ -829,7 +830,7 @@
         else if (!busy && !(P.combo === 3 && P.slashT < m.dur + 0.15)) { startSlash(1, wx, wz, mag); P.slashQ = 0; }
       }
       // 长按出剑键蓄力：点按照常出剑；按住 0.25 秒就收剑举过头顶聚气，越蓄越亮，松手跳起来劈下去
-      const aHeld = !lock && (keys.KeyJ || ms.atk || joy.atk);
+      const aHeld = !lock && (ms.atk || joy.atk);
       P.atkT = aHeld ? P.atkT + dt : 0;
       const canCharge = !lock && P.swim < 0.6 && P.mode === 0 && !gHeld && P.stagger <= 0;
       if (!P.charging && aHeld && P.atkT > 0.25 && canCharge) {
@@ -1695,34 +1696,25 @@
       }
     }
     addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || e.target?.matches?.('input')) return;
+      if (e.defaultPrevented || portraitBlocked || !panel.hidden || e.target?.matches?.('input')) return;
       if (e.code === 'Space' && e.target?.matches?.('button, summary')) return;
       if (!keys[e.code]) {
-        if (e.code === 'KeyJ') act.slash = true;
-        if (e.code === 'Space' || e.code === 'KeyK') act.slide = true;
+        if (e.code === 'Space') act.slide = true;
         if (e.code === 'KeyM') { Sound.setOn(!Sound.on); toast(Sound.on ? '声音开了' : '静音了'); }
       }
       keys[e.code] = true;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     });
     addEventListener('keyup', (e) => { keys[e.code] = false; });
-    addEventListener('blur', () => { for (const k in keys) keys[k] = false; ms.guard = ms.atk = false; joy.guard = joy.atk = false; });
+    function clearHeldInputs() {
+      for (const k in keys) keys[k] = false;
+      ms.guard = ms.atk = joy.guard = joy.atk = false;
+    }
+    addEventListener('blur', clearHeldInputs);
     addEventListener('mouseup', (e) => { if (e.button === 2) ms.guard = false; if (e.button === 0) ms.atk = false; });
     canvas.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // 中键不触发浏览器的自动滚动
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.distT = clamp(cam.distT * (1 + e.deltaY * 0.0012), 10, 34); }, { passive: false });
-    // 手机竖拿时整页转成横屏；触点从屏幕坐标换回游戏坐标
-    const app = $('app');
-    let ROT = false;
-    function orient() {
-      const touch = coarse || document.body.classList.contains('touch');
-      ROT = touch && innerHeight > innerWidth * 1.05;
-      app.style.setProperty('--vw', innerWidth + 'px'); app.style.setProperty('--vh', innerHeight + 'px');
-      document.body.classList.toggle('rot', ROT);
-      if (touch && screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
-    }
-    orient(); addEventListener('resize', orient); addEventListener('orientationchange', () => setTimeout(orient, 150));
-    const loc = (x, y) => (ROT ? [y, innerWidth - x] : [x, y]);
     const drag = { id: null, x: 0, y: 0, moved: 0, pinch: null };
     const pts = new Map();
     canvas.addEventListener('pointerdown', (e) => {
@@ -1732,7 +1724,7 @@
         if (e.button === 0) { act.slash = true; ms.atk = true; return; }
         if (e.button !== 1) return;
       }
-      const q = loc(e.clientX, e.clientY);
+      const q = [e.clientX, e.clientY];
       pts.set(e.pointerId, q);
       if (pts.size === 2) { const [a, b] = [...pts.values()]; drag.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), dist: cam.distT }; }
       if (drag.id === null) { drag.id = e.pointerId; drag.x = q[0]; drag.y = q[1]; drag.moved = 0; canvas.setPointerCapture(e.pointerId); }
@@ -1744,7 +1736,7 @@
         if (e.button === 0) { const on = (e.buttons & 1) !== 0; if (on && !ms.atk) act.slash = true; ms.atk = on; }
       }
       if (!pts.has(e.pointerId)) return;
-      const q = loc(e.clientX, e.clientY);
+      const q = [e.clientX, e.clientY];
       pts.set(e.pointerId, q);
       if (drag.pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); cam.distT = clamp(drag.pinch.dist * (drag.pinch.d / d), 10, 34); drag.moved = 99; return; }
       if (e.pointerId !== drag.id) return;
@@ -1757,7 +1749,7 @@
       if (pts.size < 2) drag.pinch = null;
       if (e.pointerId !== drag.id) return;
       drag.id = null;
-      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(...loc(e.clientX, e.clientY));
+      if (drag.moved <= 6 && e.type === 'pointerup') clickAt(e.clientX, e.clientY);
     };
     canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
     function clickAt(cx, cy) {
@@ -1773,18 +1765,20 @@
     // 触屏摇杆与按钮
     const stick = $('stick'), knob = $('knob');
     let stickId = null, sc = [0, 0];
-    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = loc(r.left + r.width / 2, r.top + r.height / 2); moveStick(e); });
+    stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); const r = stick.getBoundingClientRect(); sc = [r.left + r.width / 2, r.top + r.height / 2]; moveStick(e); });
     const moveStick = (e) => {
       if (e.pointerId !== stickId) return;
-      const q = loc(e.clientX, e.clientY);
+      const q = [e.clientX, e.clientY];
       let dx = q[0] - sc[0], dy = q[1] - sc[1]; const l = Math.hypot(dx, dy), m = (stick.clientWidth - knob.offsetWidth) / 2;
       if (l > m) { dx *= m / l; dy *= m / l; }
       knob.style.transform = `translate(${dx}px, ${dy}px)`;
-      joy.x = dx / m; joy.y = -dy / m; joy.run = l > m * 1.25;
+      joy.x = dx / m; joy.y = -dy / m;
     };
     stick.addEventListener('pointermove', moveStick);
-    const endStick = (e) => { if (e.pointerId !== stickId) return; stickId = null; joy.x = joy.y = 0; joy.run = false; knob.style.transform = ''; };
-    stick.addEventListener('pointerup', endStick); stick.addEventListener('pointercancel', endStick);
+    const endStick = (e) => { if (e.pointerId !== stickId) return; stickId = null; joy.x = joy.y = 0; knob.style.transform = ''; };
+    stick.addEventListener('pointerup', endStick);
+    stick.addEventListener('pointercancel', endStick);
+    stick.addEventListener('lostpointercapture', endStick);
     // 触屏「剑」：点按出剑，按住蓄力，松手跳劈
     const bS = $('bSlash'), sUp = () => { joy.atk = false; };
     bS.addEventListener('pointerdown', (e) => { e.preventDefault(); act.slash = true; joy.atk = true; try { bS.setPointerCapture(e.pointerId); } catch (er) { /* 没有捕获也能用 */ } });
@@ -1793,24 +1787,51 @@
     const bG = $('bGuard'), gUp = () => { joy.guard = false; };
     bG.addEventListener('pointerdown', (e) => { e.preventDefault(); joy.guard = true; try { bG.setPointerCapture(e.pointerId); } catch (er) { /* 没有捕获也能用 */ } });
     bG.addEventListener('pointerup', gUp); bG.addEventListener('pointercancel', gUp); bG.addEventListener('lostpointercapture', gUp);
-    if (coarse) document.body.classList.add('touch');
-    addEventListener('touchstart', () => { document.body.classList.add('touch'); orient(); }, { once: true, passive: true });
 
     // ---------- 设置面板 ----------
     const save = () => store.set('pxs', JSON.stringify({ blur: S.blur, band: S.band, sat: S.sat, time: S.time, mtime: S.mtime, wind: S.wind, vol: S.vol, music: S.music }));
-    const panel = $('panel'), gear = $('gear'), closePanel = $('closePanel');
-    function showSettings(open) {
-      panel.hidden = !open;
+    const panel = $('panel'), gear = $('gear');
+    const closePanel = $('closePanel'), backdrop = $('settingsBackdrop');
+    function showSettings(open, restoreFocus = gear) {
+      if (open) {
+        clearHeldInputs();
+        endStick({ pointerId: stickId });
+        act.slash = act.slide = false;
+      }
+      document.body.classList.toggle('settings-open', open);
+      panel.hidden = backdrop.hidden = !open;
       gear.setAttribute('aria-expanded', String(open));
-      (open ? closePanel : gear).focus();
+      (open ? closePanel : restoreFocus)?.focus({ preventScroll: true });
     }
-    gear.addEventListener('click', () => showSettings(panel.hidden));
-    closePanel.addEventListener('click', () => showSettings(false));
+    gear.addEventListener('click', () => showSettings(true));
+    closePanel.addEventListener('click', (e) => showSettings(false, e.detail ? canvas : gear));
+    backdrop.addEventListener('click', () => showSettings(false, canvas));
     addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || panel.hidden) return;
       e.preventDefault();
       showSettings(false);
     });
+
+    const landscapeNotice = $('landscapeNotice');
+    const app = $('app');
+    let portraitBlocked = false;
+    function orient() {
+      const blocked = document.body.classList.contains('touch') && innerHeight > innerWidth;
+      if (portraitBlocked === blocked) return;
+      portraitBlocked = blocked;
+      if (blocked) {
+        if (!panel.hidden) showSettings(false, null);
+        clearHeldInputs();
+        endStick({ pointerId: stickId });
+        act.slash = act.slide = false;
+      }
+      app.inert = blocked;
+      landscapeNotice.hidden = !blocked;
+    }
+    if (coarse) document.body.classList.add('touch');
+    addEventListener('touchstart', () => { document.body.classList.add('touch'); orient(); }, { once: true, passive: true });
+    addEventListener('resize', orient);
+    orient();
     // 时辰滑块：池塘里是一整天，芦苇荡里只管夕阳高低
     const SLIDERS = [['sBlur', 'blur'], ['sBand', 'band'], ['sSat', 'sat'], ['sTime', W.marsh ? 'mtime' : 'time'], ['sWind', 'wind'], ['sVol', 'vol']];
     for (const [id, key] of SLIDERS) {
@@ -1827,16 +1848,15 @@
     });
     const qBtns = [...document.querySelectorAll('[data-q]')];
     const markQ = () => qBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === qName)));
-    qBtns.forEach((b) => b.addEventListener('click', () => { qName = b.dataset.q; store.set('pxq', qName); markQ(); autoQ.done = true; }));
+    qBtns.forEach((b) => b.addEventListener('click', () => { qName = b.dataset.q; store.set('pxq', qName); markQ(); }));
     markQ();
     $('reset').addEventListener('click', () => {
-      Object.assign(S, { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, vol: 0.75 });
+      Object.assign(S, DEFAULT_SETTINGS);
       for (const [id, key] of SLIDERS) $(id).value = S[key];
       Sound.setVol(S.vol); save();
     });
 
     // ---------- 主循环 ----------
-    const autoQ = { t: 0, frames: 0, done: !!params.get('q') || !!store.get('pxq') };
     let last = performance.now(), fpsT = 0, fpsN = 0, frames = 0, timeScale = 1;
     resize(); updateEnv(0); updateCamera(0);
     $('load').classList.add('gone');
@@ -1844,6 +1864,7 @@
     window.__px = { P, cam, S, W, foes, act, keys, ms, joy, FX, Boss, setQ: (q) => { qName = q; }, frames: () => frames, slow: (k) => { timeScale = k; } };
     function frame(now) {
       const raw = Math.max(0.001, (now - last) / 1000); let dt = Math.min(0.05, raw) * timeScale; last = now;
+      if (portraitBlocked) { requestAnimationFrame(frame); return; }
       if (hitStop > 0) { hitStop -= dt; dt *= 0.08; }
       // 慢动作：开头最慢，最后一段缓缓回到正常速度
       const rd = Math.min(0.05, raw);
@@ -1861,14 +1882,6 @@
       if (ui.toastT > 0) { ui.toastT -= dt; if (ui.toastT <= 0) $('toast').classList.remove('on'); }
       fpsT += raw; fpsN++;
       if (fpsT > 0.5) { $('fps').textContent = Math.round(fpsN / fpsT) + ' 帧/秒 · ' + SC.w + '×' + SC.h; fpsT = 0; fpsN = 0; }
-      if (!autoQ.done) {
-        autoQ.t += Math.min(raw, 0.5); autoQ.frames++;
-        if (autoQ.t > 4) {
-          const fps = autoQ.frames / autoQ.t;
-          if (fps < 30 && qName !== 'low') { qName = qName === 'high' ? 'mid' : 'low'; markQ(); toast('画面有点卡，已自动调到' + QUAL[qName].label + '画质'); autoQ.t = 0; autoQ.frames = 0; }
-          else autoQ.done = true;
-        }
-      }
       requestAnimationFrame(frame);
     }
     // 芦苇荡的老树是 GLB 模型，种在树脚下那汪水里
