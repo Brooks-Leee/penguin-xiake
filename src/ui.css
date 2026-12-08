@@ -514,10 +514,22 @@ body.touch #touchUI { display: block; }
   bottom: calc(var(--bottom) + 8px);
   width: 67px;
   height: 67px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   border-radius: 18px 20px 17px 20px;
   background-color: #96382de8;
   border-color: #f0b197;
-  font-size: 25px;
+  font-size: 23px;
+}
+#bSlash span {
+  font: 500 10px/1 var(--body);
+  letter-spacing: .04em;
+  color: var(--rice);
+  opacity: .9;
+  pointer-events: none;
 }
 #bSlide { right: calc(var(--right) + 80px); bottom: var(--bottom); }
 #bGuard { right: calc(var(--right) + 67px); bottom: calc(var(--bottom) + 58px); }
