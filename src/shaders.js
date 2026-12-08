@@ -933,3 +933,74 @@ void main(){
 SH.depthFS = `
 void main(){}
 `;
+
+// ---------- GLB 静态场景模型 ----------
+SH.modelVS = `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNor;
+layout(location=2) in vec2 aUV;
+uniform mat4 uModel;
+uniform mat3 uNormalMatrix;
+out vec3 vWP; out vec3 vN; out vec2 vUV;
+void main(){
+  vec4 wp=uModel*vec4(aPos,1.0);
+  vWP=wp.xyz; vN=uNormalMatrix*aNor; vUV=aUV;
+  gl_Position=uVP*wp;
+}
+`;
+
+const MODEL_ALPHA = `
+in vec2 vUV;
+uniform sampler2D uAlbedo;
+uniform vec4 uTint;
+uniform float uAlphaCutoff;
+`;
+
+SH.modelDepthFS = MODEL_ALPHA + `
+void main(){
+  if(uAlphaCutoff>=0.0&&texture(uAlbedo,vUV).a*uTint.a<uAlphaCutoff) discard;
+}
+`;
+
+SH.modelFS = MODEL_ALPHA + `
+in vec3 vWP; in vec3 vN;
+uniform sampler2D uNormalMap;
+uniform sampler2D uMetalRough;
+uniform vec3 uSurface; // 金属度、粗糙度、法线强度
+out vec4 o;
+void main(){
+  vec4 base=texture(uAlbedo,vUV)*uTint;
+  if(base.a<uAlphaCutoff) discard;
+  vec3 dx=dFdx(vWP), dy=dFdy(vWP);
+  vec2 uvx=dFdx(vUV), uvy=dFdy(vUV);
+  float facing=gl_FrontFacing?1.0:-1.0;
+  vec3 N=dot(vN,vN)>0.0?normalize(vN):normalize(cross(dx,dy))*facing;
+  // 用 UV 的屏幕导数构造切线，兼容没有导出切线的模型。
+  float det=uvx.x*uvy.y-uvx.y*uvy.x;
+  if(uSurface.z!=0.0&&det!=0.0){
+    vec3 tangent=(dx*uvy.y-dy*uvx.y)*sign(det);
+    vec3 bitangent=(dy*uvx.x-dx*uvy.x)*sign(det);
+    vec3 T=normalize(tangent-N*dot(N,tangent));
+    vec3 B=cross(N,T);
+    B*=dot(B,bitangent)<0.0?-1.0:1.0;
+    vec3 n=texture(uNormalMap,vUV).xyz*2.0-1.0;
+    N=normalize(T*n.x*uSurface.z+B*n.y*uSurface.z+N*n.z);
+  }
+  N*=facing;
+  vec2 mr=texture(uMetalRough,vUV).bg*uSurface.xy;
+  float metal=clamp(mr.x,0.0,1.0), roughness=clamp(mr.y,0.045,1.0);
+  vec3 L=uSunDir, V=normalize(uCamPos-vWP), H=normalize(V+L);
+  float nl=max(dot(N,L),0.0), nv=max(dot(N,V),0.001), nh=max(dot(N,H),0.0);
+  float shadow=shadowAt(vWP+N*0.025,0.002);
+  vec3 f0=mix(vec3(0.04),base.rgb,metal);
+  vec3 fresnel=f0+(1.0-f0)*pow(1.0-max(dot(V,H),0.0),5.0);
+  float a2=pow(roughness,4.0), d=nh*nh*(a2-1.0)+1.0;
+  float distribution=a2/(3.141593*d*d);
+  float k=pow(roughness+1.0,2.0)*0.125;
+  vec3 specular=distribution*fresnel/(4.0*mix(nv,1.0,k)*mix(nl,1.0,k));
+  vec3 diffuse=base.rgb*(1.0-metal);
+  vec3 col=(diffuse*(1.0-fresnel)+specular)*uSunCol*nl*shadow;
+  col+=(diffuse+f0*metal*0.35)*hemi(N);
+  o=vec4(applyFog(col,vWP),uwA(vWP.y));
+}
+`;

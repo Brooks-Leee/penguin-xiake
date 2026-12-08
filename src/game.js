@@ -5,7 +5,21 @@
   const canvas = $('c');
   const fail = (msg) => { const l = $('load'); l.classList.add('err'); l.classList.remove('gone'); l.textContent = msg; };
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: true, stencil: false, powerPreference: 'high-performance' });
-  if (!gl) { fail('这个浏览器不支持 WebGL2，换新版 Chrome、Edge 或 Safari 试试'); return; }
+  let finishModelSetup;
+  const modelSetup = new Promise(resolve => { finishModelSetup = resolve; });
+  window.PenguinGLB = {
+    async add(source, options) {
+      const addModel = await modelSetup;
+      if (addModel instanceof Error) throw addModel;
+      return addModel(source, options);
+    },
+  };
+  if (!gl) {
+    const error = new Error('这个浏览器不支持 WebGL2，换新版 Chrome、Edge 或 Safari 试试');
+    finishModelSetup(error);
+    fail(error.message);
+    return;
+  }
   GLU.gl = gl;
   const HDR = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
   gl.getExtension('OES_texture_float_linear');
@@ -27,11 +41,57 @@
   try { Object.assign(S, JSON.parse(store.get('pxs') || '{}')); } catch (e) { /* 忽略坏存档 */ }
   S.rain = false;
 
-  requestAnimationFrame(() => setTimeout(() => { try { start(); } catch (e) { console.error(e); fail('出错了：' + e.message); } }, 40));
+  requestAnimationFrame(() => setTimeout(() => { try { start(); } catch (e) { finishModelSetup(e); console.error(e); fail('出错了：' + e.message); } }, 40));
 
   function start() {
     const W = buildWorld();
     const N = WORLD.n;
+    const models = new Set();
+    const modelAssets = new Map();
+
+    async function addModel(source, { x = W.spawn.x, z = W.spawn.z, y, scale = 1, rotationY = 0, castShadow = true } = {}) {
+      const groundY = y ?? W.heightAt(x, z);
+      if (![x, groundY, z, scale, rotationY].every(Number.isFinite) || scale <= 0) {
+        throw new Error('GLB 模型的位置、正缩放和旋转需要为有限数值');
+      }
+      const key = typeof source === 'string' || source instanceof URL ? new URL(source, document.baseURI).href : source;
+      let entry = modelAssets.get(key);
+      if (!entry) {
+        entry = { promise: GLB.load(key), refs: 0 };
+        modelAssets.set(key, entry);
+      }
+      entry.refs++;
+      let asset;
+      try {
+        asset = await entry.promise;
+      } catch (error) {
+        if (--entry.refs === 0) modelAssets.delete(key);
+        throw error;
+      }
+
+      const transform = M4.create();
+      M4.translate(transform, x, groundY, z);
+      M4.rotY(transform, rotationY);
+      M4.scale(transform, scale, scale, scale);
+      const parts = asset.parts.map(part => {
+        const matrix = M4.mul(M4.create(), transform, part.matrix);
+        const determinant = matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9]) -
+          matrix[4] * (matrix[1] * matrix[10] - matrix[2] * matrix[9]) +
+          matrix[8] * (matrix[1] * matrix[6] - matrix[2] * matrix[5]);
+        return { ...part, matrix, mirrored: determinant < 0, normalMatrix: M4.normalMat(matrix) };
+      });
+      const model = { parts, castShadow };
+      models.add(model);
+      return {
+        remove() {
+          if (!models.delete(model)) return;
+          if (--entry.refs === 0) {
+            asset.dispose();
+            modelAssets.delete(key);
+          }
+        },
+      };
+    }
 
     // ---------- 纹理与渲染目标 ----------
     const worldTex = GLU.tex(N, N, gl.RGBA16F, gl.RGBA, gl.FLOAT, W.tex);
@@ -117,6 +177,8 @@
       flower: mkProg(SH.flowerVS, SH.flowerFS, 'flower'),
       props: mkProg(SH.propsVS, SH.propsFS, 'props'),
       propsD: mkProg(SH.propsVS, SH.depthFS, 'propsD'),
+      model: mkProg(SH.modelVS, SH.modelFS, 'model'),
+      modelD: mkProg(SH.modelVS, SH.modelDepthFS, 'modelD'),
       part: mkProg(SH.partVS, SH.partFS, 'part'),
       partD: mkProg(SH.partVS, SH.depthFS, 'partD'),
       koi: mkProg(SH.koiVS, SH.koiFS, 'koi'),
@@ -866,6 +928,38 @@
       return u;
     }
     function bindTex(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
+    function drawModels(depth) {
+      if (!models.size) return;
+      const u = depth ? use(PG.modelD, F.lightVP) : use(PG.model);
+      gl.uniform1i(u.uAlbedo, 9);
+      gl.uniform1i(u.uNormalMap, 10);
+      gl.uniform1i(u.uMetalRough, 11);
+      for (const model of models) {
+        if (depth && !model.castShadow) continue;
+        for (const { gpu, indexed, count, mat, matrix, mirrored, normalMatrix } of model.parts) {
+          gl.frontFace(mirrored ? gl.CW : gl.CCW);
+          if (mat.doubleSided) gl.disable(gl.CULL_FACE);
+          else gl.enable(gl.CULL_FACE);
+          gl.uniformMatrix4fv(u.uModel, false, matrix);
+          gl.uniform1f(u.uAlphaCutoff, mat.alphaCutoff);
+          if (!depth || mat.alphaCutoff >= 0) {
+            gl.uniform4fv(u.uTint, mat.tint);
+            bindTex(9, mat.color);
+          }
+          if (!depth) {
+            gl.uniformMatrix3fv(u.uNormalMatrix, false, normalMatrix);
+            gl.uniform3f(u.uSurface, mat.metal, mat.roughness, mat.normalScale);
+            bindTex(10, mat.normal);
+            bindTex(11, mat.metalRough);
+          }
+          gl.bindVertexArray(gpu.vao);
+          if (indexed) gl.drawElements(gl.TRIANGLES, count, gpu.type, 0);
+          else gl.drawArrays(gl.TRIANGLES, 0, count);
+        }
+      }
+      gl.frontFace(gl.CCW);
+      gl.disable(gl.CULL_FACE);
+    }
     function fsq() { gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3); }
 
     const tmpM = M4.create();
@@ -1074,6 +1168,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.fbo); gl.viewport(0, 0, shadow.size, shadow.size); gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.6, 3);
       use(PG.propsD, F.lightVP); propsM.draw();
+      drawModels(true);
       { const u = use(PG.partD, F.lightVP); drawPenguin(u); drawFoes(u, true); }
       use(PG.lilyD, F.lightVP); drawLilies(true);
       gl.uniform1i(use(PG.reedD, F.lightVP).uKind, 0); drawReeds();
@@ -1122,6 +1217,7 @@
       { const u = use(PG.reed); gl.uniform1i(u.uKind, 0); drawReeds(); gl.uniform1i(u.uKind, 1); gl.bindVertexArray(foxM.vao); gl.drawElementsInstanced(gl.TRIANGLES, foxM.count, foxM.type, 0, foxN); }
       { const u = use(PG.flower); gl.uniform1f(u.uPuff, 0); gl.bindVertexArray(flowerM.vao); gl.drawElementsInstanced(gl.TRIANGLES, flowerM.count, flowerM.type, 0, W.flowers.length); gl.uniform1f(u.uPuff, 1); drawDandelions(); }
       u = use(PG.props); gl.uniform4f(u.uPScr, cam.px, cam.fy, cam.pd, 1); gl.uniform2f(u.uRes, SC.w, SC.h); propsM.draw();
+      drawModels(false);
       gl.bindBuffer(gl.ARRAY_BUFFER, koiBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, koiInst);
       use(PG.koi); gl.bindVertexArray(koiM.vao); gl.drawElementsInstanced(gl.TRIANGLES, koiM.count, koiM.type, 0, W.koi.length);
       { const u = use(PG.part); drawPenguin(u); drawFoes(u, false); }
@@ -1297,6 +1393,7 @@
       }
       requestAnimationFrame(frame);
     }
+    finishModelSetup(addModel);
     requestAnimationFrame(frame);
   }
 })();

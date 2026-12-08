@@ -205,7 +205,7 @@ const GLU = {
     let count = 0, type = gl.UNSIGNED_SHORT;
     if (index) {
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
-      count = index.length; type = index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+      bufs.push(ib); count = index.length; type = index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
     }
     gl.bindVertexArray(null);
     return { vao: v, bufs, count, type };
