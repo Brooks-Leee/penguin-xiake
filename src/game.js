@@ -600,7 +600,7 @@
         if (!bossWarp && P.kills >= QUEST_KILLS) {
           bossWarp = true;
           banner('任务完成', '已击杀 ' + QUEST_KILLS + ' 只怪物，即将前往 Boss 关…', 2.4);
-          setTimeout(() => { store.set('pxmap', 'marsh'); location.hash = 'marsh'; location.reload(); }, 2200);
+          setTimeout(() => { location.hash = 'marsh'; location.reload(); }, 2200);
         }
       }
     }
@@ -1839,7 +1839,7 @@
     const mBtns = [...document.querySelectorAll('[data-map]')];
     mBtns.forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.map === MAP));
-      b.addEventListener('click', () => { if (b.dataset.map === MAP) return; store.set('pxmap', b.dataset.map); location.hash = b.dataset.map; location.reload(); });
+      b.addEventListener('click', () => { if (b.dataset.map === MAP) return; location.hash = b.dataset.map; location.reload(); });
     });
     const qBtns = [...document.querySelectorAll('[data-q]')];
     const markQ = () => qBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.q === qName)));

@@ -2,8 +2,8 @@
 /* 企鹅侠客：生成地形、池塘、小路与草/芦苇分布，并搭好树、石、竹、花、睡莲、锦鲤等布景 */
 
 const WL = 0;                                      // 水面高度
-// 地图：池塘（默认）或芦苇荡，记在网址 # 后面和本地存储里，换图时整页重载
-const MAP = (() => { let m = ''; try { m = location.hash.slice(1) || localStorage.getItem('pxmap') || ''; } catch (e) { /* 无存储 */ } return m === 'marsh' ? 'marsh' : 'pond'; })();
+// 地图：默认小池塘，网址带 #marsh 时进入芦苇荡 Boss 关
+const MAP = location.hash.slice(1) === 'marsh' ? 'marsh' : 'pond';
 const WORLD = { size: 96, n: 385, half: 48, step: 0.25 };
 const POND = { x: 9, z: 4, r: 10 };
 const COVE = { x: 1, z: 12, r: 4.8 };
