@@ -1388,14 +1388,18 @@
     }
     const chgElev = () => 2.35 * smoothstep(0, 0.22, P.chg);
     function chargeFx(dt) {
-      // 蓄力：光点往剑上聚，脚边的尘和草叶被吸过来，草被气压得往外倒
+      // 蓄力：细锐光丝往剑上聚，蓄满后剑身偶有锐利星芒，脚边尘叶被吸过来
       const lv = Math.min(1, P.chg / CHG.full), e = chgElev(), gy = Math.max(W.heightAt(P.x, P.z), WL);
-      P.chgAcc += dt * (18 + 50 * lv);
+      P.chgAcc += dt * (18 + 44 * lv);
       while (P.chgAcc > 1) {
         P.chgAcc--;
-        const b = bladeAt(e, rnd(0.6, 1.6)), d = rnd(0.3, 0.6), a1 = rnd(0, TAU), a2 = rnd(-1, 1);
-        const ox = Math.cos(a1) * d, oy = a2 * d * 0.6, oz = Math.sin(a1) * d, life = rnd(0.18, 0.3), gold = P.chgFull && Math.random() < 0.4;
-        emit({ x: b[0] + ox, y: b[1] + oy, z: b[2] + oz, vx: -ox / life, vy: -oy / life, vz: -oz / life, life, size: rnd(0.04, 0.07) * (1 + lv * 0.5), r: gold ? 2.6 : 1.5, g: gold ? 2.1 : 2.1, b: gold ? 1.2 : 2.8, a: 0.9, type: 5, grav: 0, drag: 0 });
+        const b = bladeAt(e, rnd(0.6, 1.6)), d = rnd(0.32, 0.65), a1 = rnd(0, TAU), a2 = rnd(-1, 1);
+        const ox = Math.cos(a1) * d, oy = a2 * d * 0.6, oz = Math.sin(a1) * d, life = rnd(0.14, 0.24), gold = P.chgFull && Math.random() < 0.5;
+        emit({ x: b[0] + ox, y: b[1] + oy, z: b[2] + oz, vx: -ox / life, vy: -oy / life, vz: -oz / life, life, size: rnd(0.08, 0.14) * (1 + lv * 0.35), r: gold ? 1.75 : 1.05, g: gold ? 1.5 : 1.45, b: gold ? 0.9 : 2.0, a: 1.0, type: 8, st: 0.16, grav: 0, drag: 0 });
+        if (P.chgFull && Math.random() < 0.14) {
+          const g = bladeAt(e, rnd(0.85, 1.55));
+          emit({ x: g[0], y: g[1], z: g[2], life: 0.14, size: rnd(0.2, 0.36), r: 1.8, g: 1.65, b: 1.2, a: 1.15, type: 9, grav: 0, drag: 0, rot: rnd(0, 0.4) });
+        }
         if (Math.random() < 0.45) {
           const a = rnd(0, TAU), r = rnd(1.1, 1.9), l2 = rnd(0.35, 0.5);
           emit({ x: P.x + Math.cos(a) * r, y: gy + rnd(0.05, 0.3), z: P.z + Math.sin(a) * r, vx: -Math.cos(a) * r / l2, vy: rnd(0.4, 1.2), vz: -Math.sin(a) * r / l2, life: l2, size: rnd(0.05, 0.09), r: 0.95, g: 0.88, b: 0.7, a: 0.3 + 0.3 * lv, type: 5, grav: 0, drag: 0 });
@@ -1405,11 +1409,16 @@
       if (P.chgStamp < 0 && P.swim < 0.3) { P.chgStamp = 0.12; stamp(P.x, P.z, 1.1 + 0.5 * lv, 3, 0, 0, 2 + 4 * lv, 0); }
     }
     function chargeFull() {
-      // 蓄满：剑尖一闪，脚下一圈金光，“叮”一声
+      // 蓄满：剑尖一道锐利八角剑芒 + 细火星迸射，脚下一圈干脆的金环，“叮”一声
       const b = bladeAt(chgElev(), 1.5);
-      emit({ x: b[0], y: b[1], z: b[2], life: 0.28, size: 1.0, r: 2.6, g: 2.3, b: 1.7, a: 2.2, type: 7, grav: 0, drag: 0, rot: rnd(0, 0.6) });
-      waves.push({ x: P.x, z: P.z, r: 0.2, t: 0, ph: 0, k: 0.55, id: -2, tint: 2, sp: 0.55, deco: true });
-      FX.flash = Math.max(FX.flash, 0.12); FX.fc = [1, 0.9, 0.7]; P.sqV += 1.2;
+      emit({ x: b[0], y: b[1], z: b[2], life: 0.24, size: 1.35, r: 1.85, g: 1.7, b: 1.25, a: 1.35, type: 9, grav: 0, drag: 0, rot: 0 });
+      emit({ x: b[0], y: b[1], z: b[2], life: 0.17, size: 0.72, r: 2.0, g: 1.9, b: 1.5, a: 1.2, type: 9, grav: 0, drag: 0, rot: Math.PI / 4 });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + rnd(-0.18, 0.18), up = rnd(-0.45, 0.75), sp = rnd(2.2, 4.0);
+        emit({ x: b[0], y: b[1], z: b[2], vx: Math.cos(a) * sp, vy: up * sp, vz: Math.sin(a) * sp, life: rnd(0.14, 0.24), size: rnd(0.12, 0.2), r: 1.9, g: 1.65, b: 1.05, a: 1.15, type: 8, st: 0.14, grav: 1.5, drag: 4 });
+      }
+      waves.push({ x: P.x, z: P.z, r: 0.2, t: 0, ph: 0, k: 0.42, id: -2, tint: 2, sp: 0.75, deco: true });
+      FX.flash = Math.max(FX.flash, 0.04); FX.fc = [1, 0.94, 0.78]; P.sqV += 1.2;
       Sound.play('chargeFull', P.x, P.z, 1);
     }
     function slamCharge(k) {

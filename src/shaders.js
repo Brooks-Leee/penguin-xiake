@@ -850,6 +850,13 @@ void main(){
     a=max(exp(-b.x*11.0)*exp(-b.y*1.6),exp(-b.y*11.0)*exp(-b.x*1.6))+exp(-dot(q,q)*7.0)*0.9; lit=0.0;
   }
   else if(ty==8){ a=pow(max(1.0-abs(q.x),0.0),2.0)*smoothstep(1.0,0.15,abs(q.y)); lit=0.0; }   // 火星：顺着飞行方向拉长
+  else if(ty==9){                   // 蓄满锐利剑芒：细长十字锐光 + 菱形亮心，无糊边
+    vec2 b=abs(q);
+    float rx=smoothstep(0.055*(1.0-b.y*0.92),0.008,b.x)*pow(max(1.0-b.y,0.0),1.3);
+    float ry=smoothstep(0.055*(1.0-b.x*0.92),0.008,b.y)*pow(max(1.0-b.x,0.0),1.3);
+    float core=smoothstep(0.14,0.02,b.x+b.y);
+    a=max(max(rx,ry),core); lit=0.0;
+  }
   else if(ty==6){
     float r=length(q), an=atan(q.y,q.x);
     float hair=smoothstep(0.5,1.0,0.5+0.5*cos(an*9.0))*smoothstep(1.0,0.35,r)*smoothstep(0.05,0.3,r);
