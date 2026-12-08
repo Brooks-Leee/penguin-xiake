@@ -18,7 +18,10 @@ function buildMarsh() {
   // 树前清出一片镜子似的浅水当擂台；心魔盘腿坐在树根前，面朝来路
   const bx = Math.sin(look + Math.PI), bz = Math.cos(look + Math.PI);
   const AR = MARSH.arena = { x: TR.x + bx * 6.8, z: TR.z + bz * 6.8, r: 6.0 };
-  MARSH.seat = { x: TR.x + bx * 2.3, z: TR.z + bz * 2.3, face: look + Math.PI };
+  MARSH.seat = { x: TR.x + bx * 3.6, z: TR.z + bz * 3.6, face: look + Math.PI };
+  // 老树用 GLB 模型：树干底部对准树位，长枝朝画面右侧伸出去，正对夕阳
+  const TS = 22, ta = look + Math.PI - 0.3, tcx = -0.09 * TS, tcz = -0.015 * TS, tc = Math.cos(ta), ts = Math.sin(ta);
+  MARSH.treeModel = { src: 'assets/models/tree-trunk-low.glb', tint: [0.52, 0.44, 0.4], x: TR.x - (tc * tcx + ts * tcz), z: TR.z - (-ts * tcx + tc * tcz), rot: ta, scale: TS };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = -HF + i * S, z = -HF + j * S, k = j * N + i;
     const pw = 0.62 + 0.36 * fbm(x * 0.12, z * 0.12, 2, 121);
@@ -38,9 +41,9 @@ function buildMarsh() {
     h = lerp(h, -0.075 + (fbm(x * 0.3 + 4, z * 0.3 + 9, 2, 140) - 0.5) * 0.03, smoothstep(AR.r + 2.5, AR.r - 1, da) * 0.85);
     // 小径：被踩实了，比两边高一点，水刚没过脚面，有几处露出泥
     h = lerp(h, -0.026 + (fbm(x * 0.6, z * 0.6, 2, 106) - 0.5) * 0.06, pm);
-    // 大树脚下的土墩
+    // 老树直接长在水里：脚下一汪稍深的静水，树根从水里拱出来
     const dt = Math.hypot(x - TR.x, z - TR.z) + (fbm(x * 0.3 + 2, z * 0.3 + 5, 2, 107) - 0.5) * 1.4;
-    h = Math.max(h, 0.42 * smoothstep(6.4, 1.4, dt) + 0.06 * smoothstep(2.4, 0.6, dt) - 0.05);
+    h = lerp(h, -0.13 + (fbm(x * 0.4 + 6, z * 0.4 + 1, 2, 141) - 0.5) * 0.03, smoothstep(6.5, 2.2, dt));
     // 远处一圈缓坡
     const e = Math.max(Math.abs(x), Math.abs(z));
     h += Math.pow(smoothstep(34, 47.5, e), 1.6) * (2.6 + 2.4 * fbm(x * 0.07, z * 0.07, 2, 108));
@@ -65,6 +68,7 @@ function buildMarsh() {
   W.camPitch = 0.62; W.camDist = 21;   // 镜头放低一点，看得出苇海起伏
   W.poi = { x: TR.x, z: TR.z };          // 走近大树时镜头抬高拉远，把整棵树框进来
   W.arena = MARSH.arena; W.seat = MARSH.seat;
+  W.treeModel = Object.assign({ y: W.heightAt(TR.x, TR.z) - 0.06 }, MARSH.treeModel);
   buildMarshProps(W);
   return W;
 }
@@ -92,75 +96,11 @@ function buildMarshProps(W) {
   const out = { pos: [], nor: [], col: [], idx: [] };
   const colliders = [], spots = [], blossoms = [];
   const TR = MARSH.tree, SP = MARSH.spawn;
-  const JOINT = geoSphere(6, 8), CYL = geoCylinder(9);
-  const add3 = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
-  const bark = (sw) => (p, j, n) => {
-    const v = 0.8 + 0.4 * vnoise(p[0] * 3.1, p[2] * 3.1 + p[1] * 2.3, 21), moss = smoothstep(0.35, 0.8, n[1]) * smoothstep(0.45, 0.7, vnoise(p[0] * 1.3, p[2] * 1.3 + p[1], 22));
-    return [lerp(0.085, 0.07, moss) * v, lerp(0.064, 0.085, moss) * v, lerp(0.046, 0.03, moss) * v, sw(p)];
-  };
+  const CYL = geoCylinder(9);
 
-  // ---------- 大树：粗干、板根、六根大枝撑开一顶伞一样的树冠 ----------
-  {
-    const g = W.heightAt(TR.x, TR.z), x0 = TR.x, z0 = TR.z;
-    const swT = (p) => clamp((p[1] - g) / 9, 0, 0.12);
-    const trunk = [[x0, g - 0.3, z0], [x0 + 0.1, g + 0.9, z0 - 0.05], [x0 + 0.05, g + 1.8, z0 + 0.12], [x0 - 0.12, g + 2.6, z0 + 0.1], [x0 - 0.2, g + 3.2, z0 - 0.05]];
-    const tr = [0.9, 0.74, 0.62, 0.54, 0.48];
-    for (let s = 0; s < trunk.length - 1; s++) {
-      pushTube(out, trunk[s], trunk[s + 1], tr[s], tr[s + 1], 14, bark(swT));
-      const mj = M4.create(); M4.translate(mj, ...trunk[s + 1]); M4.scale(mj, tr[s + 1], tr[s + 1], tr[s + 1]);
-      pushGeo(out, JOINT, mj, (lp, wp, n) => bark(swT)(wp, 0, n));
-    }
-    // 板根：从树干底部斜着扎进泥里
-    for (let k = 0; k < 7; k++) {
-      const a = (k / 7) * TAU + R() * 0.5, ca = Math.cos(a), sa = Math.sin(a), L = 2.0 + R() * 0.9;
-      const p0 = [x0 + ca * 0.3, g + 0.8, z0 + sa * 0.3], p1 = [x0 + ca * L * 0.45, g + 0.22, z0 + sa * L * 0.45], p2 = [x0 + ca * L, g - 0.18, z0 + sa * L];
-      pushTube(out, p0, p1, 0.38, 0.22, 9, bark(swT)); pushTube(out, p1, p2, 0.2, 0.05, 8, bark(swT));
-      const mj = M4.create(); M4.translate(mj, ...p1); M4.scale(mj, 0.2, 0.2, 0.2); pushGeo(out, JOINT, mj, (lp, wp, n) => bark(swT)(wp, 0, n));
-    }
-    // 树枝：每段往上翘一点，再分出小枝；枝头挂树冠团
-    const ends = [];
-    const grow = (p, dir, len, r0, r1, depth) => {
-      let cur = p, d = dir;
-      for (let s = 0; s < 3; s++) {
-        d = norm3([d[0] + (R() - 0.5) * 0.3, d[1] + 0.02 + R() * 0.07, d[2] + (R() - 0.5) * 0.3]);
-        const nxt = add3(cur, d, len / 3), ra = lerp(r0, r1, s / 3), rb = lerp(r0, r1, (s + 1) / 3);
-        const sw = (q) => clamp(0.12 + 0.1 * depth + 0.06 * s, 0, 0.42) * clamp((q[1] - g) / 6, 0.3, 1);
-        pushTube(out, cur, nxt, ra, rb, depth ? 7 : 10, bark(sw));
-        const mj = M4.create(); M4.translate(mj, ...nxt); M4.scale(mj, rb, rb, rb); pushGeo(out, JOINT, mj, (lp, wp, n) => bark(sw)(wp, 0, n));
-        if (depth < 2 && s >= 1 && R() < 0.75) {
-          const side = R() < 0.5 ? -1 : 1, ang = side * (0.55 + R() * 0.5), c = Math.cos(ang), sn = Math.sin(ang);
-          grow(nxt, norm3([d[0] * c - d[2] * sn, d[1] + 0.08, d[0] * sn + d[2] * c]), len * 0.5, rb * 0.85, rb * 0.35, depth + 1);
-        }
-        if (s === 1) ends.push({ p: nxt, depth: depth + 0.5 });
-        cur = nxt;
-      }
-      ends.push({ p: cur, depth });
-    };
-    const top = trunk[trunk.length - 1];
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * TAU + 0.4 + (R() - 0.5) * 0.5, h = 2.0 + (k % 3) * 0.4 + R() * 0.25;
-      const p = [lerp(x0, top[0], (h - 1.8) / 1.4), g + h, lerp(z0, top[2], (h - 1.8) / 1.4)];
-      grow(p, norm3([Math.cos(a), 0.34 + R() * 0.18, Math.sin(a)]), 4.6 + R() * 1.0, 0.36, 0.1, 0);
-    }
-    grow(top, [0.05, 1, -0.05], 1.6, 0.36, 0.14, 1);
-    // 树冠：一团团凹凸的叶球，扁扁地铺开像一把伞，下层压暗，零星几团泛黄
-    const crownLo = g + 2.6, crownHi = g + 7.0;
-    const LEAF = [[0.075, 0.1, 0.045], [0.09, 0.11, 0.05], [0.1, 0.115, 0.05], [0.07, 0.095, 0.048]], GOLD = [[0.2, 0.15, 0.05], [0.17, 0.13, 0.045]];
-    const blob = (c, br, flat) => {
-      const tint = R() < 0.07 ? GOLD[(R() * GOLD.length) | 0] : LEAF[(R() * LEAF.length) | 0], geo = blobGeo(R() * 50, 0.24);
-      const mb = M4.create(); M4.translate(mb, c[0], c[1], c[2]); M4.rotY(mb, R() * TAU); M4.scale(mb, br, br * flat, br);
-      pushGeo(out, geo, mb, (lp, wp) => {
-        const up = clamp((wp[1] - crownLo) / (crownHi - crownLo), 0, 1), ao = 0.32 + 0.68 * Math.pow(up, 0.8);
-        const sp = 0.88 + 0.24 * vnoise(wp[0] * 2.7, wp[2] * 2.7 + wp[1] * 2.1, 23);
-        return [tint[0] * ao * sp, tint[1] * ao * sp, tint[2] * ao * sp, 0.55 + 0.45 * up];
-      });
-    };
-    for (const e of ends) blob(add3(e.p, [0, 0.45, 0]), (e.depth < 0.6 ? 1.9 : e.depth < 1.6 ? 1.55 : 1.25) * (0.85 + R() * 0.3), 0.6);
-    for (let k = 0; k < 9; k++) { const a = (k / 9) * TAU + R() * 0.5, r = 1.2 + R() * 2.4; blob([top[0] + Math.cos(a) * r, g + 5.2 + R() * 0.8, top[2] + Math.sin(a) * r], 1.9 + R() * 0.6, 0.62); }
-    colliders.push({ x: x0, z: z0, r: 0.95 });
-    spots.push([x0, z0, 3]);
-    blossoms.push({ x: x0, z: z0, y: g + 4.8, r: 5.8, leaf: true });
-  }
+  // ---------- 老树：模型在 game.js 里加载，这里只留树干的碰撞和一圈空地 ----------
+  colliders.push({ x: TR.x, z: TR.z, r: 1.4 });
+  spots.push([TR.x, TR.z, 3]);
 
   // ---------- 远处缓坡上一排树影 ----------
   const RIM = [[0.07, 0.09, 0.03], [0.09, 0.1, 0.035], [0.12, 0.11, 0.04]];

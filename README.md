@@ -26,6 +26,6 @@ const trunk = await PenguinGLB.add('assets/models/tree-trunk-low.glb', {
 // trunk.remove(); // 从场景移除
 ```
 
-`add(source, options)` 返回 Promise，等模型和贴图就绪后将模型加入场景。可以传入 URL、`File`、`Blob` 或 `ArrayBuffer`。`x`、`z` 是游戏世界坐标，默认在出生点。省略 `y` 时会贴合地面。`scale` 默认为 1，`rotationY` 使用弧度，`castShadow` 默认为 true。多个实例共享同一来源的网格和贴图，调用最后一个实例的 `remove()` 后释放。加载失败时 Promise 会拒绝，可以重新调用。
+`add(source, options)` 返回 Promise，等模型和贴图就绪后将模型加入场景。可以传入 URL、`File`、`Blob` 或 `ArrayBuffer`。`x`、`z` 是游戏世界坐标，默认在出生点。省略 `y` 时会贴合地面。`scale` 默认为 1，`rotationY` 使用弧度，`castShadow` 默认为 true，`tint` 可传 `[r, g, b]` 给整个模型乘一层底色。多个实例共享同一来源的网格和贴图，调用最后一个实例的 `remove()` 后释放。加载失败时 Promise 会拒绝，可以重新调用。
 
 支持内嵌 PNG/JPEG 的 GLB 2.0 静态三角网格，包括节点层级、基础颜色、法线、金属度／粗糙度、双面和 Alpha 裁切。当前用于渲染静态道具，压缩扩展、骨骼动画、透明混合和碰撞暂未接入。

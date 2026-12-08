@@ -759,12 +759,14 @@ void main(){
   vec3 R=reflect(-V,N);
   vec3 sky=mix(uFogCol*1.1,uSkyCol*1.7,clamp(R.y,0.0,1.0));
 #ifdef MARSH
-  // 浅水像一面蒙了层薄泥的镜子，朝太阳那边映出一大片金光
-  float sunSide=pow(clamp(dot(normalize(R.xz+1e-4),normalize(uSunDir.xz))*0.5+0.5,0.0,1.0),3.0);
-  // 头顶映着暮色的蓝紫，朝太阳那边是一片金
-  sky=mix(uFogCol*1.15,vec3(0.2,0.22,0.32)*(1.0-uRain*0.3),smoothstep(0.1,0.8,R.y));
-  sky=mix(sky,uFogCol*1.9,sunSide*0.75);
-  float fr=0.16+0.84*pow(1.0-max(dot(N,V),0.0),5.0);
+  // 夕阳下的浅水是一面暖色的镜子：低处映着金色的霞，高处是淡淡的玫瑰色，朝太阳那边最亮
+  vec2 sd=normalize(uSunDir.xz+1e-4);
+  float sunSide=pow(clamp(dot(normalize(R.xz+1e-4),sd)*0.5+0.5,0.0,1.0),2.0);
+  vec3 hiSky=vec3(0.33,0.18,0.15)*(1.0-uRain*0.3);
+  sky=mix(uFogCol*0.95,hiSky,smoothstep(0.1,0.8,R.y));
+  sky=mix(sky,uFogCol*1.35,sunSide*sunSide*0.75);
+  col*=vec3(0.76,0.57,0.39);   // 水底被水浸着，比干泥暗一些、暖一些
+  float fr=0.24+0.76*pow(1.0-max(dot(N,V),0.0),5.0);
 #else
   float fr=0.02+0.98*pow(1.0-max(dot(N,V),0.0),5.0);
 #endif
@@ -776,11 +778,16 @@ void main(){
   float sim=simAt(p);
   float fn=texture(uNoise,p*0.6+t*0.02).g;
 #ifdef MARSH
-  // 浅水里跳动的碎金：迎着太阳的那半边更亮
-  float gA=texture(uNoise,p*0.13+vec2(t*0.011,-t*0.008)).r, gB=texture(uNoise,p*0.17-vec2(t*0.009,t*0.012)).g;
-  float glint=smoothstep(0.86,0.96,gA*0.55+gB*0.55)*(0.35+0.65*min(uWind.z,1.5));
-  float facing=pow(clamp(dot(-V,uSunDir)*0.5+0.5,0.0,1.0),2.0);
-  col+=uSunCol*glint*facing*sh*1.3;
+  // 日光带：顺着太阳的方向从脚下铺开一条金路，越远越宽越亮；路上碎金一闪一闪，风大闪得更密
+  vec2 vd=normalize(vWP.xz-uCamPos.xz+1e-4);
+  float along=dot(vd,sd), far=smoothstep(4.0,30.0,length(vWP.xz-uCamPos.xz));
+  float lane=smoothstep(0.7,0.99,along)*(0.35+0.65*far);
+  float wk=0.6+0.4*min(uWind.z,1.5);
+  float s1=texture(uNoise,p*0.35+N.xz*0.3+vec2(t*0.035,-t*0.02)).b, s2=texture(uNoise,p*0.47-N.xz*0.25-vec2(t*0.025,t*0.04)).b;
+  float sv=s1*s2, th=mix(0.52,0.34,lane*wk);
+  float spark=smoothstep(th,th+0.05,sv);
+  float sheen=lane*(0.06+0.1*smoothstep(0.15,0.5,sv));
+  col+=uSunCol*sh*(sheen+spark*(0.12+3.0*lane)*smoothstep(0.2,0.8,along));
   float foam=smoothstep(0.012,0.0,depth-(fn-0.5)*0.02)*0.2;
 #else
   float foam=smoothstep(0.05,0.0,depth-(fn-0.5)*0.05)*0.35;

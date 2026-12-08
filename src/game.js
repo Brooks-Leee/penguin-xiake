@@ -49,7 +49,7 @@
     const models = new Set();
     const modelAssets = new Map();
 
-    async function addModel(source, { x = W.spawn.x, z = W.spawn.z, y, scale = 1, rotationY = 0, castShadow = true } = {}) {
+    async function addModel(source, { x = W.spawn.x, z = W.spawn.z, y, scale = 1, rotationY = 0, castShadow = true, tint = null } = {}) {
       const groundY = y ?? W.heightAt(x, z);
       if (![x, groundY, z, scale, rotationY].every(Number.isFinite) || scale <= 0) {
         throw new Error('GLB 模型的位置、正缩放和旋转需要为有限数值');
@@ -80,7 +80,7 @@
           matrix[8] * (matrix[1] * matrix[6] - matrix[2] * matrix[5]);
         return { ...part, matrix, mirrored: determinant < 0, normalMatrix: M4.normalMat(matrix) };
       });
-      const model = { parts, castShadow };
+      const model = { parts, castShadow, tint };   // tint：整体乘一层底色，[r, g, b]
       models.add(model);
       return {
         remove() {
@@ -1184,7 +1184,8 @@
           gl.uniformMatrix4fv(u.uModel, false, matrix);
           gl.uniform1f(u.uAlphaCutoff, mat.alphaCutoff);
           if (!depth || mat.alphaCutoff >= 0) {
-            gl.uniform4fv(u.uTint, mat.tint);
+            const mt = model.tint, c = mat.tint;
+            gl.uniform4f(u.uTint, mt ? c[0] * mt[0] : c[0], mt ? c[1] * mt[1] : c[1], mt ? c[2] * mt[2] : c[2], c[3]);
             bindTex(9, mat.color);
           }
           if (!depth) {
@@ -1803,6 +1804,8 @@
       }
       requestAnimationFrame(frame);
     }
+    // 芦苇荡的老树是 GLB 模型，种在树脚下那汪水里
+    if (W.treeModel) { const m = W.treeModel; addModel(m.src, { x: m.x, z: m.z, y: m.y, scale: m.scale, rotationY: m.rot, tint: m.tint }).catch((e) => console.warn('老树模型没加载上', e)); }
     finishModelSetup(addModel);
     requestAnimationFrame(frame);
   }
