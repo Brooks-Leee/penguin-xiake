@@ -195,7 +195,10 @@ void main(){
   float dep=max(WL-y,0.0);
   c*=mix(1.0,0.55,smoothstep(0.14,0.0,y));
 #ifdef MARSH
-  vec3 bed=mix(vec3(0.13,0.1,0.058),vec3(0.05,0.05,0.025),smoothstep(0.08,0.45,dep)*(0.5+n1));
+  // 清水底下是暖色的细沙，零星几块深色的泥斑
+  vec3 bed=mix(vec3(0.2,0.14,0.07),vec3(0.09,0.065,0.033),smoothstep(0.1,0.5,dep)*(0.5+n1))*(0.82+0.3*n3);
+  bed=mix(bed,vec3(0.06,0.045,0.025),smoothstep(0.66,0.8,n2)*0.6);
+  c=mix(c,bed,smoothstep(0.0,0.08,dep)*0.6);
 #else
   vec3 bed=mix(vec3(0.2,0.17,0.09),vec3(0.07,0.1,0.04),smoothstep(0.15,0.9,dep)*(0.5+n1));
 #endif
@@ -211,7 +214,11 @@ void main(){
     float ca=pow(1.0-clamp(abs(c1-c2)*3.2,0.0,1.0),7.0);
     float lap=0.0;
     if(uSimOn>0.5){ float e=uSimW.z/512.0; lap=simAt(q+vec2(e,0.0))+simAt(q-vec2(e,0.0))+simAt(q+vec2(0.0,e))+simAt(q-vec2(0.0,e))-4.0*simAt(q); }
+#ifdef MARSH
+    float k=smoothstep(0.0,0.07,dep)*exp(-dep*0.9)*2.4;
+#else
     float k=smoothstep(0.0,0.25,dep)*exp(-dep*0.9);
+#endif
     col+=uSunCol*sh*k*(ca*0.16+clamp(-lap*45.0,0.0,1.0)*0.45)*vec3(0.85,1.0,0.95);
   }
   o=vec4(applyFog(col,vWP),uwA(y));
@@ -765,8 +772,8 @@ void main(){
   vec3 hiSky=vec3(0.33,0.18,0.15)*(1.0-uRain*0.3);
   sky=mix(uFogCol*0.95,hiSky,smoothstep(0.1,0.8,R.y));
   sky=mix(sky,uFogCol*1.35,sunSide*sunSide*0.75);
-  col*=vec3(0.76,0.57,0.39);   // 水底被水浸着，比干泥暗一些、暖一些
-  float fr=0.24+0.76*pow(1.0-max(dot(N,V),0.0),5.0);
+  col*=vec3(0.9,0.8,0.66);   // 水底被水浸着，比干泥稍暗、稍暖
+  float fr=0.07+0.93*pow(1.0-max(dot(N,V),0.0),5.0);
 #else
   float fr=0.02+0.98*pow(1.0-max(dot(N,V),0.0),5.0);
 #endif
@@ -1144,8 +1151,19 @@ in vec3 vWP; in vec3 vN;
 uniform sampler2D uNormalMap;
 uniform sampler2D uMetalRough;
 uniform vec3 uSurface; // 金属度、粗糙度、法线强度
+uniform vec4 uPScr; uniform vec2 uRes;
 out vec4 o;
+const float BAYER[16]=float[16](0.0,8.0,2.0,10.0,12.0,4.0,14.0,6.0,3.0,11.0,1.0,9.0,15.0,7.0,13.0,5.0);
 void main(){
+  // 企鹅走到树后面时，挡在前面的那块树干按网点镂空，看得见企鹅
+  if(uPScr.w>0.5){
+    vec2 d=(gl_FragCoord.xy/uRes-uPScr.xy)*vec2(uRes.x/uRes.y,1.0);
+    float fade=1.0-smoothstep(0.07,0.15,length(d));
+    if(fade>0.0&&length(vWP-uCamPos)<uPScr.z-0.4){
+      ivec2 q=ivec2(gl_FragCoord.xy)&3;
+      if((BAYER[q.y*4+q.x]+0.5)/16.0<fade*0.9) discard;
+    }
+  }
   vec4 base=texture(uAlbedo,vUV)*uTint;
   if(base.a<uAlphaCutoff) discard;
   vec3 dx=dFdx(vWP), dy=dFdy(vWP);

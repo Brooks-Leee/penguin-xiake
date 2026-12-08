@@ -15,9 +15,9 @@ function buildMarsh() {
   // 镜头正对大树；太阳在树的右后方，芦苇和树冠都是逆光
   const look = Math.atan2(TR.x - sp[0], TR.z - sp[1]);
   MARSH.camYaw = wrapAngle(look + Math.PI); MARSH.sunAz = look + 0.7;
-  // 树前清出一片镜子似的浅水当擂台；心魔盘腿坐在树根前，面朝来路
+  // 擂台是围着老树的一小汪水；心魔盘腿坐在树根前，面朝来路
   const bx = Math.sin(look + Math.PI), bz = Math.cos(look + Math.PI);
-  const AR = MARSH.arena = { x: TR.x + bx * 6.8, z: TR.z + bz * 6.8, r: 6.0 };
+  const AR = MARSH.arena = { x: TR.x, z: TR.z, r: 7.0 };
   MARSH.seat = { x: TR.x + bx * 3.6, z: TR.z + bz * 3.6, face: look + Math.PI };
   // 老树用 GLB 模型：树干底部对准树位，长枝朝画面右侧伸出去，正对夕阳
   const TS = 22, ta = look + Math.PI - 0.3, tcx = -0.09 * TS, tcz = -0.015 * TS, tc = Math.cos(ta), ts = Math.sin(ta);
@@ -36,14 +36,11 @@ function buildMarsh() {
     h = lerp(h, -0.45, smoothstep(PL.r, PL.r * 0.4, dp));
     // 零星露出水的小泥墩
     h += 0.17 * smoothstep(0.74, 0.82, fbm(x * 0.085 + 11, z * 0.085 + 3, 2, 105));
-    // 擂台：抹平成齐脚踝的一汪浅水
-    const da = Math.hypot(x - AR.x, z - AR.z);
-    h = lerp(h, -0.075 + (fbm(x * 0.3 + 4, z * 0.3 + 9, 2, 140) - 0.5) * 0.03, smoothstep(AR.r + 2.5, AR.r - 1, da) * 0.85);
     // 小径：被踩实了，比两边高一点，水刚没过脚面，有几处露出泥
     h = lerp(h, -0.026 + (fbm(x * 0.6, z * 0.6, 2, 106) - 0.5) * 0.06, pm);
-    // 老树直接长在水里：脚下一汪稍深的静水，树根从水里拱出来
-    const dt = Math.hypot(x - TR.x, z - TR.z) + (fbm(x * 0.3 + 2, z * 0.3 + 5, 2, 107) - 0.5) * 1.4;
-    h = lerp(h, -0.13 + (fbm(x * 0.4 + 6, z * 0.4 + 1, 2, 141) - 0.5) * 0.03, smoothstep(6.5, 2.2, dt));
+    // 老树直接长在水里，四周一小汪清水就是擂台；边缘不规整，外圈是芦苇，小径走到水边就没进水里
+    const dt = Math.hypot(x - TR.x, z - TR.z) + (fbm(x * 0.3 + 2, z * 0.3 + 5, 2, 107) - 0.5) * 1.6;
+    h = lerp(h, -0.14 + (fbm(x * 0.4 + 6, z * 0.4 + 1, 2, 141) - 0.5) * 0.03, smoothstep(AR.r + 2.2, AR.r - 0.8, dt));
     // 远处一圈缓坡
     const e = Math.max(Math.abs(x), Math.abs(z));
     h += Math.pow(smoothstep(34, 47.5, e), 1.6) * (2.6 + 2.4 * fbm(x * 0.07, z * 0.07, 2, 108));
@@ -120,7 +117,7 @@ function buildMarshProps(W) {
     spots.push([x, z, cr]); n++;
   }
 
-  // ---------- 小径边几根旧木桩，土墩边几块石头 ----------
+  // ---------- 小径边几根旧木桩，水塘边几块石头 ----------
   const addRock = (x, z, s) => {
     const g = W.heightAt(x, z), geo = rockGeo(R() * 80);
     const m = M4.create(); M4.translate(m, x, g - s * 0.2, z); M4.rotY(m, R() * TAU); M4.scale(m, s * (1 + R() * 0.4), s * (0.4 + R() * 0.3), s);
@@ -130,7 +127,7 @@ function buildMarshProps(W) {
     spots.push([x, z, s]);
   };
   for (let i = 0, n = 0; i < 400 && n < 9; i++) {
-    const a = R() * TAU, r = 4.3 + R() * 1.6, x = TR.x + Math.cos(a) * r, z = TR.z + Math.sin(a) * r;
+    const a = R() * TAU, r = MARSH.arena.r + 0.9 + R() * 1.6, x = TR.x + Math.cos(a) * r, z = TR.z + Math.sin(a) * r;
     if (W.pathDist(x, z) < 1.4 || Math.hypot(x - MARSH.arena.x, z - MARSH.arena.z) < MARSH.arena.r + 0.6 || spots.some((s) => Math.hypot(s[0] - x, s[1] - z) < s[2] + 0.6)) continue;
     addRock(x, z, 0.2 + R() * 0.45); n++;
   }

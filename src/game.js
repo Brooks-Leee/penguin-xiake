@@ -1172,6 +1172,7 @@
     function drawModels(depth) {
       if (!models.size) return;
       const u = depth ? use(PG.modelD, F.lightVP) : use(PG.model);
+      if (!depth) { gl.uniform4f(u.uPScr, cam.px, cam.fy, cam.pd, 1); gl.uniform2f(u.uRes, SC.w, SC.h); }
       gl.uniform1i(u.uAlbedo, 9);
       gl.uniform1i(u.uNormalMap, 10);
       gl.uniform1i(u.uMetalRough, 11);
@@ -1638,8 +1639,6 @@
       if (!keys[e.code]) {
         if (e.code === 'Space' || e.code === 'KeyJ') act.slash = true;
         if (e.code === 'KeyK') act.slide = true;
-        if (e.code === 'KeyQ') cam.yawT += Math.PI / 4;
-        if (e.code === 'KeyE') cam.yawT -= Math.PI / 4;
         if (e.code === 'KeyR') setRain(!S.rain);
         if (e.code === 'KeyM') { Sound.setOn(!Sound.on); toast(Sound.on ? '声音开了' : '静音了'); }
       }
@@ -1667,7 +1666,7 @@
     const pts = new Map();
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse') {
-        // 鼠标：左键点按出剑、按住蓄力、松手跳劈；右键按住格挡；中键拖动转镜头、点水面起涟漪
+        // 鼠标：左键点按出剑、按住蓄力、松手跳劈；右键按住格挡；中键点水面起涟漪。镜头角度固定，不让转
         ms.guard = (e.buttons & 2) !== 0;
         if (e.button === 0) { act.slash = true; ms.atk = true; return; }
         if (e.button !== 1) return;
@@ -1690,7 +1689,6 @@
       if (e.pointerId !== drag.id) return;
       const dx = q[0] - drag.x; drag.moved += Math.abs(dx) + Math.abs(q[1] - drag.y);
       drag.x = q[0]; drag.y = q[1];
-      if (drag.moved > 6) { cam.yawT -= dx * 0.006; cam.yaw -= dx * 0.006; }
     });
     const endPtr = (e) => {
       if (e.pointerType === 'mouse') { ms.guard = (e.buttons & 2) !== 0; if (e.button === 0) ms.atk = false; if (e.button === 0 || e.button === 2) return; }
@@ -1734,8 +1732,6 @@
     const bG = $('bGuard'), gUp = () => { joy.guard = false; };
     bG.addEventListener('pointerdown', (e) => { e.preventDefault(); joy.guard = true; try { bG.setPointerCapture(e.pointerId); } catch (er) { /* 没有捕获也能用 */ } });
     bG.addEventListener('pointerup', gUp); bG.addEventListener('pointercancel', gUp); bG.addEventListener('lostpointercapture', gUp);
-    $('bRotL').addEventListener('click', () => { cam.yawT += Math.PI / 4; });
-    $('bRotR').addEventListener('click', () => { cam.yawT -= Math.PI / 4; });
     if (coarse) document.body.classList.add('touch');
     addEventListener('touchstart', () => { document.body.classList.add('touch'); orient(); }, { once: true, passive: true });
 
