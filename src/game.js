@@ -50,6 +50,8 @@
     const modelAssets = new Map();
 
     async function addModel(source, { x = W.spawn.x, z = W.spawn.z, y, scale = 1, rotationY = 0, castShadow = true, tint = null } = {}) {
+      // 发布到别处时文件可能换了网址：页面可以用 window.PX_ASSETS 把仓库里的相对路径映射过去
+      if (typeof source === 'string' && window.PX_ASSETS && window.PX_ASSETS[source]) source = window.PX_ASSETS[source];
       const groundY = y ?? W.heightAt(x, z);
       if (![x, groundY, z, scale, rotationY].every(Number.isFinite) || scale <= 0) {
         throw new Error('GLB 模型的位置、正缩放和旋转需要为有限数值');
