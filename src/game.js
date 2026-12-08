@@ -34,8 +34,8 @@
   };
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 无存储也能玩 */ } } };
   const params = new URLSearchParams(location.search);
-  const coarse = matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && navigator.maxTouchPoints > 0) || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  let qName = params.get('q') || store.get('pxq') || 'mid';
+  const coarse = matchMedia('(pointer: coarse)').matches || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  let qName = params.get('q') || store.get('pxq') || (coarse ? 'mid' : 'high');
   if (!QUAL[qName]) qName = 'mid';
   const DEFAULT_SETTINGS = { blur: 0.18, band: 0.085, sat: 1.08, time: 0.34, mtime: 0.3, wind: 1.0, vol: 0.75 };
   const S = { ...DEFAULT_SETTINGS, rain: false, music: true };
