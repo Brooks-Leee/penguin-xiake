@@ -192,6 +192,7 @@ const Play = (() => {
     if (R.state === 'ready') return ev;
     if (R.state === 'crash') { crashStep(W, R, dt, ev); return ev; }
     if (R.state === 'fly') R.time += dt; else R.finishT += dt;
+    if (R.state === 'finish' && R.finishT > CHUTE_T) { chuteStep(W, R, dt, ev); return ev; }
     // 火箭
     const sup = R.items.rocket > 0;
     const want = inp.boost && (sup || R.boost > 0.002);
@@ -219,6 +220,35 @@ const Play = (() => {
     if (seg.key !== R.lastSeg) { R.lastSeg = seg.key; if (seg.name && R.state === 'fly' && R.time > 0.5) ev.push({ type: 'section', name: seg.name }); }
     if (R.state === 'fly') bounds(W, R, dt, ev);
     return ev;
+  }
+
+  // 过了终点开伞：伞衣一点点鼓起来，速度降到伞的滑翔速度，人从趴着转成吊在伞下；落地或者落进镜湖
+  const CHUTE_T = 0.8;
+  function chuteStep(W, R, dt, ev) {
+    const f = R.f, T = W.T, L = W.C.lake;
+    if (!R.chute) { R.chute = 1e-3; R.chuteT = 0; f.thrust = 0; R.boosting = false; ev.push({ type: 'chute', p: f.p.slice() }); }
+    R.chuteT += dt;
+    R.chute = Math.min(1, R.chute + dt / 1.2);
+    const k = R.chute;
+    const hs = Math.hypot(f.vel[0], f.vel[2]) || 1, hx = f.vel[0] / hs, hz = f.vel[2] / hs;
+    const landed = !!R.landT;
+    const tv = landed ? [0, 0, 0] : [hx * 9.5, -3.6, hz * 9.5];
+    const a = 1 - Math.exp(-(landed ? 2.5 : 0.35 + 2.4 * k * k) * dt);
+    for (let i = 0; i < 3; i++) f.vel[i] += (tv[i] - f.vel[i]) * a;
+    for (let i = 0; i < 3; i++) f.p[i] += f.vel[i] * dt;
+    const g = T.heightAt(f.p[0], f.p[2]);
+    const water = g < L.level && Math.hypot(f.p[0] - L.x, f.p[2] - L.z) < L.r * 1.6;
+    const floor = (water ? L.level - 0.55 : g + 0.95);
+    if (f.p[1] < floor) {
+      f.p[1] = floor; f.vel[1] = Math.max(0, f.vel[1]);
+      if (!landed) { R.landT = R.t; ev.push({ type: 'land', p: [f.p[0], water ? L.level : g, f.p[2]], water }); }
+    }
+    R.agl = f.p[1] - Math.max(g, water ? L.level : g);
+    // 姿态：航向跟着速度，俯仰回平，坡度收掉
+    if (hs > 0.5) f.psi = Math.atan2(f.vel[0], f.vel[2]);
+    f.gam = Math.atan2(f.vel[1], hs) * (1 - k); f.phi *= Math.exp(-dt * 3); f.cl = 0;
+    f.V = len(f.vel);
+    Flyer.derive(f);
   }
 
   function windAt(W, R, out) {

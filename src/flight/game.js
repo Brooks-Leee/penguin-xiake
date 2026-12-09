@@ -115,6 +115,13 @@
       gl.bindVertexArray(null);
       return { vao: v, count: m.count };
     })();
+    const canM = (() => {
+      const m = Meshes.canopy(), b = gl.createBuffer(), v = gl.createVertexArray();
+      gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, m.data, gl.STATIC_DRAW);
+      [[0, 0], [1, 3], [2, 6], [3, 9]].forEach(([l, o]) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 48, o * 4); });
+      gl.bindVertexArray(null);
+      return { vao: v, tris: m.tris, lines: m.lines, H: m.H };
+    })();
     // 实例化网格：基础几何 + 若干个 vec4 实例属性
     function instMesh(attrs, idx, count, nInst, maxInst) {
       const v = gl.createVertexArray(); gl.bindVertexArray(v);
@@ -369,11 +376,13 @@
         if (d > 14) for (let i = 0; i < 3; i++) rig.crashPos[i] += tw[i] * (1 - 14 / d) * Math.min(1, dt * 3);
         pos = rig.crashPos; look = f.p.slice(); fov = 58;
       } else if (run.state === 'finish' && run.finishT > 1.0) {
-        // 过了终点：侧面跟拍，慢慢拉远
+        // 过了终点：侧面跟拍，慢慢拉远，把伞也框进来
         rig.cine += dt;
-        const k = smoothstep(0, 4, rig.cine), sx = f.right[0], sz = f.right[2];
-        pos = [f.p[0] - f.fwd[0] * (7 + k * 12) + sx * (3 + k * 14), f.p[1] + 2 + k * 6, f.p[2] - f.fwd[2] * (7 + k * 12) + sz * (3 + k * 14)];
-        look = f.p.slice(); fov = 55;
+        const k = smoothstep(0, 4, rig.cine), c = run.chute || 0;
+        const hl = Math.hypot(f.fwd[0], f.fwd[2]) || 1, hx = f.fwd[0] / hl, hz = f.fwd[2] / hl;
+        const back = 7 + k * 9, side = 4 + k * 9;
+        pos = [f.p[0] - hx * back - hz * side, f.p[1] + 1.5 + c * 1.2 + k * 2.5, f.p[2] - hz * back + hx * side];
+        look = [f.p[0] + hx * 2, f.p[1] + c * 2.8, f.p[2] + hz * 2]; fov = 56;
       } else {
         rig.crashPos = null;
         const v = norm3(sp > 1 ? f.vel : f.fwd);
@@ -401,8 +410,8 @@
       const sh = run.shake * 0.35 + (mode === 'fly' && run.state === 'fly' ? Math.max(0, sp - 62) / 40 * 0.05 + (run.prox < 10 ? (10 - run.prox) * 0.006 : 0) : 0);
       const n1 = Math.sin(t * 37.1) + Math.sin(t * 23.7) * 0.6, n2 = Math.sin(t * 31.3 + 1.2) + Math.sin(t * 19.1) * 0.5;
       look = [look[0] + n1 * sh, look[1] + n2 * sh, look[2] + (n1 - n2) * sh * 0.5];
-      // 镜头别钻进地里
-      const g = T.heightAt(pos[0], pos[2]);
+      // 镜头别钻进地里（也别钻进湖里）
+      const g = surfaceAt(pos[0], pos[2]);
       if (pos[1] < g + 1.1) pos[1] = g + 1.1;
       // 从标题切到追尾：平滑过渡
       if (camBlend < 1) {
@@ -414,6 +423,23 @@
       cam.pos = pos; cam.look = look; cam.fov = rig.fov * Math.PI / 180;
       if (fpv) cam.up = f.up.slice();
       else { const fw = norm3([look[0] - pos[0], look[1] - pos[1], look[2] - pos[2]]), rx = norm3([fw[2], 0, -fw[0]]); const c = Math.cos(rig.roll), s = Math.sin(rig.roll); cam.up = [rx[0] * s, c, rx[2] * s]; }
+    }
+
+    const surfaceAt = (x, z) => { const g = T.heightAt(x, z); return g < C.lake.level && Math.hypot(x - C.lake.x, z - C.lake.z) < C.lake.r * 1.6 ? C.lake.level : g; };
+    // 开伞后的姿态：Y = 伞绳方向（开伞那一下前后摆），Z = 水平航向，X = Y × Z
+    const chuteHead = [0, 0, 1];
+    function chutePose() {
+      const f = run.f, tt = run.chuteT || 0;
+      const hl = Math.hypot(f.vel[0], f.vel[2]);
+      if (hl > 0.4) { chuteHead[0] = f.vel[0] / hl; chuteHead[2] = f.vel[2] / hl; }
+      const hx = chuteHead[0], hz = chuteHead[2];
+      let sw = 0.45 * Math.exp(-tt * 1.1) * Math.sin(tt * 3.1 + 0.5) + 0.05;
+      let Y = norm3([hx * sw, 1, hz * sw]);
+      const lt = run.landT ? clamp((run.t - run.landT) / 1.8, 0, 1) : 0;
+      if (lt > 0) { const a = smoothstep(0, 1, lt) * 1.3; Y = norm3([Y[0] * Math.cos(a) - hx * Math.sin(a), Y[1] * Math.cos(a), Y[2] * Math.cos(a) - hz * Math.sin(a)]); }
+      const d = hx * Y[0] + hz * Y[2], Z = norm3([hx - Y[0] * d, -Y[1] * d, hz - Y[2] * d]);
+      const X = [Y[1] * Z[2] - Y[2] * Z[1], Y[2] * Z[0] - Y[0] * Z[2], Y[0] * Z[1] - Y[1] * Z[0]];
+      return { X, Y, Z, lt };
     }
 
     // 翼装人所在处的太阳可见度：往太阳方向量地平线
@@ -529,6 +555,13 @@
         const r1 = [r[0] * ca - u[0] * sa, r[1] * ca - u[1] * sa, r[2] * ca - u[2] * sa], u1 = [u[0] * ca + r[0] * sa, u[1] * ca + r[1] * sa, u[2] * ca + r[2] * sa];
         const u2 = [u1[0] * cb - w[0] * sb, u1[1] * cb - w[1] * sb, u1[2] * cb - w[2] * sb], w2 = [w[0] * cb + u1[0] * sb, w[1] * cb + u1[1] * sb, w[2] * cb + u1[2] * sb];
         r = r1; u = u2; w = w2;
+      } else if (run.chute) {
+        const cp = chutePose(), s = smoothstep(0.05, 0.75, run.chute);
+        const wh = cp.Y, uh = [-cp.Z[0], -cp.Z[1], -cp.Z[2]];
+        let w2 = norm3(mix3(w, wh, s)), u2 = mix3(u, uh, s);
+        const dd = u2[0] * w2[0] + u2[1] * w2[1] + u2[2] * w2[2];
+        u2 = norm3([u2[0] - w2[0] * dd, u2[1] - w2[1] * dd, u2[2] - w2[2] * dd]);
+        r = [w2[1] * u2[2] - w2[2] * u2[1], w2[2] * u2[0] - w2[0] * u2[2], w2[0] * u2[1] - w2[1] * u2[0]]; u = u2; w = w2;
       } else if (mode === 'title' || run.state === 'ready') {
         // 站在峰顶：头朝上、背朝后
         const fl = Math.hypot(f.fwd[0], f.fwd[2]) || 1, fx0 = f.fwd[0] / fl, fz0 = f.fwd[2] / fl;
@@ -541,17 +574,38 @@
       gl.uniform1f(pr.u.uSunVis, flySun);
       gl.uniform1f(pr.u.uGlow, run.boosting ? (run.items.rocket > 0 ? 1.6 : 1) * (0.8 + 0.2 * Math.sin(time * 60)) : 0.02);
       gl.bindVertexArray(flyMesh.vao); gl.drawArrays(gl.TRIANGLES, 0, flyMesh.count);
+      if (run.chute) drawCanopy(vp, time, w);
+    }
+    // 伞：从背包里拽出来、绳子拉直、伞衣横着鼓开；落地后往后倒下去
+    const canModel = M4.create();
+    function drawCanopy(vp, time, bodyW) {
+      const f = run.f, k = run.chute, cp = chutePose(), H = canM.H;
+      const ob = (x) => { const c1 = 1.7, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+      let sy = smoothstep(0, 0.35, k), sx = 0.1 + 0.9 * ob(clamp((k - 0.22) / 0.78, 0, 1)), sz = 0.3 + 0.7 * smoothstep(0.2, 0.7, k);
+      sx *= 1 - cp.lt * 0.25; sz *= 1 - cp.lt * 0.3;
+      const hp = [f.p[0] + bodyW[0] * 0.42, f.p[1] + bodyW[1] * 0.42, f.p[2] + bodyW[2] * 0.42];
+      const { X, Y, Z } = cp;
+      canModel.set([X[0] * sx, X[1] * sx, X[2] * sx, 0, Y[0] * sy, Y[1] * sy, Y[2] * sy, 0, Z[0] * sz, Z[1] * sz, Z[2] * sz, 0,
+        hp[0] + Y[0] * sy * H, hp[1] + Y[1] * sy * H, hp[2] + Y[2] * sy * H, 1]);
+      const pr = P.obj;
+      gl.uniformMatrix4fv(pr.u.uModel, false, canModel);
+      gl.uniform1f(pr.u.uFlex, (1 - k) * 5 + 0.8 + cp.lt * 3);
+      gl.uniform1f(pr.u.uGlow, 0);
+      gl.bindVertexArray(canM.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, canM.tris);
+      if (sy > 0.05) gl.drawArrays(gl.LINES, canM.tris, canM.lines);
     }
 
     function drawWorld(vp, near, time) {
       gl.disable(gl.CULL_FACE);
+      const pxA = 2 * Math.tan(cam.fov / 2) / R.h;
       // 湖面（不透明，两遍都画）
       objUniforms(P.water, vp, time); gl.uniform4f(P.water.u.uLakeP, C.lake.x, C.lake.z, C.lake.r * 1.9, C.lake.level);
       gl.bindVertexArray(planeM.vao); gl.drawElements(gl.TRIANGLES, planeM.count, gl.UNSIGNED_SHORT, 0);
       if (near) {
         objUniforms(P.tree, vp, time); gl.uniform1f(P.tree.u.uFar, Q.treeFar);
         for (const m of treeMs) m.draw();
-        objUniforms(P.coin, vp, time); coinM.draw();
+        objUniforms(P.coin, vp, time); gl.uniform1f(P.coin.u.uPx, pxA); coinM.draw();
         drawFlyer(vp, time);
       }
       fillRings(near);
@@ -567,7 +621,9 @@
       if (ringM.n) {
         gl.blendFunc(gl.ONE, gl.ONE);
         objUniforms(P.disc, vp, time); gl.uniform3fv(P.disc.u.uRingCol, ringColU); discM.draw();
-        objUniforms(P.ring, vp, time); gl.uniform3fv(P.ring.u.uRingCol, ringColU); ringM.draw();
+        objUniforms(P.ring, vp, time); gl.uniform3fv(P.ring.u.uRingCol, ringColU); gl.uniform1f(P.ring.u.uPx, pxA);
+        gl.uniform1f(P.ring.u.uShell, 1); ringM.draw();
+        gl.uniform1f(P.ring.u.uShell, 0); ringM.draw();
       }
       gl.disable(gl.BLEND); gl.depthMask(true);
       if (near) {
@@ -650,7 +706,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, R.w, R.h);
       gl.useProgram(P.comp.p);
       bindT(P.comp, 'uHdr', 0, R.tex); bindT(P.comp, 'uBloom', 1, R.bloom[0].t); bindT(P.comp, 'uAdapt', 2, adapt[adaptCur].t);
-      gl.uniform3f(P.comp.u.uExpo, 0.5, 0.3, 2.6);
+      gl.uniform3f(P.comp.u.uExpo, 0.5, 0.3, 2.1);
       gl.uniform1f(P.comp.u.uExposure, +(params.get('exp') || 1));
       gl.uniform1f(P.comp.u.uBloomK, 0.05 / R.bloom.length);
       const sp = Math.hypot(run.f.vel[0], run.f.vel[1], run.f.vel[2]);
@@ -706,6 +762,14 @@
           case 'respawn': sfx.swell(); hud.pop('回到检查点 · 罚时 3 秒', 'bad'); rig.dir = run.f.fwd.slice(); break;
           case 'shield': FX.burst(fx, e.p, [1.5, 5, 7], 60, 12, { life: 0.8, s0: 0.5, s1: 0.1 }); sfx.shield(); hud.pop('护盾挡下一次撞击！', 'item', true); flash(0.4, 0.9, 1, 0.3); break;
           case 'finish': hud.banner('终点 · 镜湖'); flash(1, 0.9, 0.6, 0.3); break;
+          case 'chute': sfx.chute(); break;
+          case 'land':
+            if (e.water) {
+              FX.burst(fx, e.p, tint([1.1, 1.15, 1.2], mistLight), 70, 6, { life: 1.3, s0: 0.25, s1: 0.7, add: false, a: 0.85, drag: 0.6, grav: 9.8, up: 5 });
+              FX.burst(fx, e.p, tint([1.0, 1.05, 1.1], mistLight), 20, 2, { life: 2.2, s0: 1.2, s1: 4, add: false, a: 0.35, drag: 1.5, grav: -0.2 });
+              sfx.splash();
+            } else { FX.burst(fx, e.p, tint([0.45, 0.4, 0.32], mistLight), 30, 3, { life: 1.4, s0: 0.6, s1: 2.5, add: false, a: 0.5, drag: 1.6, grav: -0.3 }); sfx.land(); }
+            break;
         }
       }
     }
@@ -718,10 +782,10 @@
       const ml = mistLight;
       if (mode === 'fly' && run.state !== 'crash') {
         // 尾迹：速度快、过载大时更明显
-        const k = clamp((sp - 28) / 45, 0, 1) * 0.16 + clamp(f.gFelt - 1.4, 0, 2) * 0.14;
+        const k = clamp((sp - 35) / 50, 0, 1) * 0.07 + clamp(f.gFelt - 1.6, 0, 2) * 0.1;
         if (k > 0.01) for (const s of ['handL', 'handR', 'footL', 'footR']) {
           Flyer.toWorld(f, Flyer.SOCKETS[s], tmp);
-          fx.emit({ p: tmp.slice(), life: 0.9, s0: s[0] === 'h' ? 0.1 : 0.08, s1: 0.22, c: [ml * 1.1, ml * 1.15, ml * 1.25], a: k, stretch: sp * dt * 1.05, dir: f.vel.slice(), add: false });
+          fx.emit({ p: tmp.slice(), life: 0.55, s0: s[0] === 'h' ? 0.07 : 0.055, s1: 0.16, c: [ml * 1.1, ml * 1.15, ml * 1.25], a: k, stretch: sp * dt * 1.05, dir: f.vel.slice(), add: false });
         }
         // 火箭喷焰
         if (run.boosting) {
@@ -743,11 +807,11 @@
         // 气流线：高速时身边一闪而过的细线
         if (run.state === 'fly' && sp > 42) {
           const fw = norm3(f.vel), rx = norm3([fw[2], 0, -fw[0]]), uy = [fw[1] * rx[2] - fw[2] * rx[1], fw[2] * rx[0] - fw[0] * rx[2], fw[0] * rx[1] - fw[1] * rx[0]];
-          const nL = Math.min(6, (sp - 42) * 0.12 + Math.random());
+          const nL = Math.min(3, (sp - 42) * 0.05 + Math.random() * 0.8);
           for (let i = 0; i < nL; i++) {
-            const d = 25 + Math.random() * 45, a = Math.random() * TAU, rr = 2.5 + Math.random() * 9, ca = Math.cos(a) * rr, sa = Math.sin(a) * rr;
+            const d = 30 + Math.random() * 50, a = Math.random() * TAU, rr = 4 + Math.random() * 10, ca = Math.cos(a) * rr, sa = Math.sin(a) * rr;
             const p = [f.p[0] + fw[0] * d + rx[0] * ca + uy[0] * sa, f.p[1] + fw[1] * d + rx[1] * ca + uy[1] * sa, f.p[2] + fw[2] * d + rx[2] * ca + uy[2] * sa];
-            fx.emit({ p, life: 0.45, s0: 0.035, c: [ml * 2, ml * 2, ml * 2.2], a: 0.35, stretch: 3 + sp * 0.06, dir: fw, add: true });
+            fx.emit({ p, life: 0.4, s0: 0.022, c: [ml * 1.6, ml * 1.6, ml * 1.75], a: 0.13 + clamp((sp - 55) / 40, 0, 1) * 0.1, stretch: 2 + sp * 0.04, dir: fw, add: true });
           }
         }
         // 雪雾：贴着雪面飞时卷起来
@@ -806,8 +870,18 @@
     $('load').classList.add('gone');
     window.RS.frames = 0;
     let auto = params.has('auto');
-    window.RS.game = { get run() { return run; }, get mode() { return mode; }, begin, restart, setAuto(v) { auto = v; }, get fx() { return fx.count; } };
     const apState = {};
+    // 调试：自动驾驶快进到第 sec 秒（只算不画）
+    function ff(sec) {
+      if (mode === 'title') begin();
+      const dt = 1 / 60; let n = 0;
+      while (run.t < sec && (run.state === 'fly' || run.state === 'crash') && n++ < 60 * 400) {
+        const use = Flyer.autopilot(run.f, { C, nextRing: () => Play.nextRing(W, run), groundAt: T.heightAt, dt }, apState);
+        Play.step(W, run, dt, use);
+      }
+      fx.clear(); rig.dir = norm3(run.f.vel); camBlend = 1; simT = Math.max(simT, run.t);
+    }
+    window.RS.game = { get run() { return run; }, get mode() { return mode; }, begin, restart, ff, setAuto(v) { auto = v; }, get fx() { return fx.count; } };
     function loop(now) {
       const dt = Math.min(0.05, (now - last) / 1000); last = now; frameDt = dt;
       if (!paused) {
@@ -819,7 +893,7 @@
           if (run.state === 'finish') use.boost = false;
         }
         if (mode === 'fly') onEvents(Play.step(W, run, dt, use));
-        if (mode === 'fly' && run.state === 'finish' && run.finishT > 2.6 && !resultShown) finishRun();
+        if (mode === 'fly' && run.state === 'finish' && run.finishT > 4.6 && !resultShown) finishRun();
         fxState.flash[3] = Math.max(0, fxState.flash[3] - dt * 2.2);
         emitContinuous(dt);
         fx.update(dt);

@@ -111,6 +111,7 @@ const HUD = (() => {
       set('rings', E.rings, String(R.ringsHit)); set('ringsT', E.ringsT, '/' + x.totals.rings);
       const kmh = Math.round(Math.hypot(f.vel[0], f.vel[1], f.vel[2]) * 3.6);
       set('spd', E.spd, String(kmh));
+      E.spd.parentNode.parentNode.classList.toggle('gone', R.state === 'finish');   // 过了终点就收起速度表
       E.spd.parentNode.classList.toggle('fast', kmh > 230);
       const bw = Math.round(R.boost * 1000) / 10;
       if (last.boost !== bw) { last.boost = bw; E.boost.style.width = bw + '%'; }

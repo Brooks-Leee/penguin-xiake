@@ -140,5 +140,52 @@ const Meshes = (() => {
     return { xz: new Float32Array(xz), idx: new Uint16Array(idx) };
   }
 
-  return { uvGrid, discUV, gem, coin, conifer, broadleaf, disc };
+  // 冲压翼伞：翼展方向弯成一道弧，气室一格格鼓起，前缘开口；伞绳汇到两根背带上
+  // 局部坐标：x 翼展，y 向上，z 向前；背带挂点在 (0, -H, 0)。顶点格式同翼装人（12 个 float）
+  function canopy() {
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const V = [], L = [];
+    const push = (A, p, n, c, m, fl) => A.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], m, fl, 0);
+    const CELLS = 9, SUB = 3, NU = CELLS * SUB, NV = 12, SPAN = 8.6, RA = 7.2, H = 5.4;
+    const hex = (h) => { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((x) => Math.pow(x / 255, 2.2)); };
+    const COL = ['#2a4f86', '#ff6a1f', '#f3f0e6', '#ff6a1f', '#ff6a1f'].map(hex);   // 从中间往两边
+    const P = (u, v, top) => {
+      const th = u * SPAN / 2 / RA, c = 2.9 * (1 - 0.3 * u * u);
+      const cf = (u + 1) / 2 * CELLS, fr = cf - Math.floor(cf), bulge = Math.sin(Math.PI * fr);
+      const t = top ? 0.36 * Math.sin(Math.PI * Math.pow(0.1 + 0.9 * v, 0.72)) * (1 + 0.16 * bulge) : -0.07 * Math.sin(Math.PI * v) * (0.6 + 0.4 * bulge);
+      const r = RA + t;
+      return [Math.sin(th) * r, Math.cos(th) * r - RA, c * (0.45 - v)];
+    };
+    const N = (u, v, top) => {
+      const e = 1e-3, p = P(u, v, top), pu = sub(P(u + e, v, top), p), pv = sub(P(u, v + e, top), p);
+      const n = norm3(cross(pu, pv)); return top ? n : scale(n, -1);
+    };
+    for (const top of [true, false]) {
+      for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+        const cell = Math.floor(i / SUB), col = COL[Math.abs(cell - (CELLS - 1) / 2)].map((x) => x * (top ? 1 : 0.72));
+        const g = (ii, jj) => { const u = ii / NU * 2 - 1, v = jj / NV; return [P(u, v, top), N(u, v, top)]; };
+        const a = g(i, j), b = g(i + 1, j), c = g(i + 1, j + 1), d = g(i, j + 1);
+        const tri = top ? [a, b, d, b, c, d] : [a, d, b, b, d, c];
+        for (const q of tri) push(V, q[0], q[1], col, 0.42, 1);
+      }
+    }
+    // 翼尖的肋片
+    for (const sgn of [-1, 1]) for (let j = 0; j < NV; j++) {
+      const t0 = P(sgn, j / NV, true), t1 = P(sgn, (j + 1) / NV, true), b0 = P(sgn, j / NV, false), b1 = P(sgn, (j + 1) / NV, false);
+      const n = [sgn * Math.cos(SPAN / 2 / RA), -Math.sin(SPAN / 2 / RA), 0], col = COL[4];
+      const q = sgn > 0 ? [t0, b0, t1, t1, b0, b1] : [t0, t1, b0, t1, b1, b0];
+      for (const p of q) push(V, p, n, col, 0.42, 1);
+    }
+    // 伞绳：每根肋下面前中后三根，左右各汇到一根背带；后缘外侧再来两根操纵绳
+    const lineCol = [0.06, 0.06, 0.065], up = [0, 1, 0];
+    for (let k = 0; k <= CELLS; k++) {
+      const u = k / CELLS * 2 - 1, riser = [u < 0 ? -0.24 : 0.24, -H, 0.05];
+      for (const v of [0.08, 0.34, 0.68]) { push(L, P(u, v, false), up, lineCol, 0.5, 0); push(L, riser, up, lineCol, 0.5, 0); }
+      if (k <= 1 || k >= CELLS - 1) { push(L, P(u, 1, false), up, lineCol, 0.5, 0); push(L, [u < 0 ? -0.3 : 0.3, -H + 0.3, -0.05], up, lineCol, 0.5, 0); }
+    }
+    return { data: new Float32Array(V.concat(L)), tris: V.length / 12, lines: L.length / 12, H };
+  }
+
+  return { uvGrid, discUV, gem, coin, conifer, broadleaf, disc, canopy };
 })();

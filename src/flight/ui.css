@@ -92,7 +92,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--ink); 
 .it i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--item); transition: width 0.2s linear; }
 .it-rocket b, .it-rocket i { background: var(--flame); } .it-double b, .it-double i { background: var(--gold); } .it-shield b, .it-shield i { background: var(--ice); }
 
-.hud-bc { position: absolute; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; }
+.hud-bc { position: absolute; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; transition: opacity 0.6s; }
+.hud-bc.gone { opacity: 0; }
 .h-speed { display: flex; align-items: baseline; gap: 6px; }
 .h-speed b { font: italic 800 clamp(40px, 5.4cqw, 64px)/1 var(--num); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; transition: color 0.3s; }
 .h-speed.fast b { color: #ffe2c2; text-shadow: 0 0 18px #ff7a2f88, 0 1px 3px #0009; }
@@ -163,6 +164,17 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 3p
 .r-rows div { display: grid; grid-template-columns: 1fr auto 80px; gap: 10px; align-items: baseline; padding: 6px 4px; border-bottom: 1px solid #ffffff10; font-size: 14px; }
 .r-rows span { color: var(--mist); } .r-rows b { font: italic 700 16px/1 var(--num); } .r-rows em { color: var(--dim); font-size: 12px; font-style: normal; text-align: right; }
 .r-best { margin: 0; text-align: center; color: var(--gold); font-size: 13px; min-height: 13px; }
+/* 矮屏（横屏手机、小窗口）：左边奖牌和大数字，右边明细 */
+@container (max-height: 660px) and (min-width: 600px) {
+  .result .panel.wide { width: min(780px, 94cqw); grid-template-columns: minmax(220px, 1fr) 1.25fr; column-gap: 26px; row-gap: 10px; padding: 18px 24px; align-content: center;
+    grid-template-areas: "medal rows" "title rows" "big rows" "best rows" "go rows"; }
+  .result .medal { grid-area: medal; width: 64px; height: 64px; font-size: 18px; }
+  .result h2 { grid-area: title; margin: 0; }
+  .result .r-big { grid-area: big; } .result .r-big b { font-size: 26px; }
+  .result .r-rows { grid-area: rows; align-self: center; gap: 0; }
+  .result .r-rows div { padding: 5px 4px; }
+  .result .r-best { grid-area: best; } .result .go { grid-area: go; margin-top: 0; }
+}
 
 /* ---------- 触屏 ---------- */
 .touch { position: absolute; inset: 0; z-index: 12; pointer-events: none; }

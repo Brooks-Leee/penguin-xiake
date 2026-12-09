@@ -114,7 +114,8 @@ void main(){
     forest=mix(r3.z,0.65,w);
     river=r3.w*(1.0-smoothstep(3.0,9.0,ad))*(1.0-w);
   }
-  float lr=distance(xz,uLake.xy);
+  // 湖岸别是正圆：半径随方向抖一抖
+  float lr=distance(xz,uLake.xy)*(1.0+0.17*gnoise(xz/230.0+3.3)+0.06*gnoise(xz/75.0+1.7));
   if(lr<uLake.z*1.6) H=min(H,uLake.w-16.0+48.0*smoothstep(0.45*uLake.z,1.4*uLake.z,lr));
   float fr=distance(xz,uFade.xy);
   H=mix(H,520.0+60.0*gnoise(xz/4000.0),smoothstep(uFade.z,uFade.z*1.35,fr));
@@ -238,6 +239,8 @@ float shadowDyn(vec3 wp,float bias){
 float D_GGX(float NdH,float a){ float a2=a*a; float d=NdH*NdH*(a2-1.0)+1.0; return a2/(PI*d*d); }
 float V_SmithGGX(float NdL,float NdV,float a){ float k=a*0.5; return 0.25/((NdL*(1.0-k)+k)*(NdV*(1.0-k)+k)); }
 vec3 F_Schlick(vec3 f0,float c){ return f0+(1.0-f0)*pow(1.0-c,5.0); }
+// 粗糙表面的环境菲涅尔：掠射角也不会亮成一面镜子
+vec3 F_SchlickR(vec3 f0,float c,float r){ return f0+(max(vec3(1.0-r),f0)-f0)*pow(1.0-c,5.0); }
 vec3 specSun(vec3 N,vec3 V,vec3 L,float rough,vec3 f0){
   vec3 H=normalize(L+V); float NdL=max(dot(N,L),0.0), NdV=max(dot(N,V),1e-3), NdH=max(dot(N,H),0.0);
   float a=max(rough*rough,0.002);
@@ -313,9 +316,13 @@ void main(){
   float n4=texture(uNoise,wp.zy*0.21).a*tw3.x+texture(uNoise,xz*0.21).a*tw3.y+texture(uNoise,wp.xy*0.21).a*tw3.z;
   float n5=texture(uNoise,wp.zy*0.011).g*tw3.x+n2*tw3.y+texture(uNoise,wp.xy*0.011).g*tw3.z;
   // ---- 材质分层：岩 → 碎石/草甸 → 林地 → 雪 → 溪水 ----
-  float band=smoothstep(0.35,0.65,fract(wp.y*0.011+n5*0.9+n1*0.6));
-  vec3 rock=mix(vec3(0.15,0.13,0.11),vec3(0.09,0.09,0.095),band)*(0.75+0.5*n3);
-  rock=mix(rock,vec3(0.2,0.17,0.13),smoothstep(0.55,0.8,n1)*0.6);
+  // 岩：灰色岩体，横着的岩层（用正弦，别有断边）+ 顺着岩壁往下流的暗色水痕
+  float band=smoothstep(0.2,0.8,0.5+0.5*sin((wp.y+n5*60.0+n1*40.0)*0.15))*0.7+smoothstep(0.3,0.7,0.5+0.5*sin((wp.y+n3*14.0)*0.62))*0.3;
+  vec3 rock=mix(vec3(0.165,0.155,0.145),vec3(0.105,0.102,0.104),band)*(0.82+0.36*n3);
+  float wx=abs(Ng.x)/(abs(Ng.x)+abs(Ng.z)+1e-4);
+  float streak=mix(texture(uNoise,vec2(wp.x*0.045,wp.y*0.004)).g,texture(uNoise,vec2(wp.z*0.045,wp.y*0.004)).g,wx);
+  rock*=mix(1.0,0.62+0.55*streak,smoothstep(0.3,0.65,slope));
+  rock=mix(rock,vec3(0.19,0.165,0.13),smoothstep(0.62,0.85,n1)*0.35);
   float rRough=0.82;
   // 雪线：北边的主峰群冰川多，往南（下游）雪线抬高；背阴面再低一些
   float snowLine=mix(1700.0,2180.0,smoothstep(-1500.0,-600.0,wp.z))+(n1-0.5)*260.0+Ng.z*120.0;
@@ -336,7 +343,9 @@ void main(){
   // 雪：海拔、坡度、凹处多积
   float snowAlt=smoothstep(snowLine-90.0,snowLine+90.0,wp.y);
   // 边界用高频噪声抖开，雪和岩的交界才像风吹出来的碎边
-  float snowSlope=1.0-smoothstep(0.17,0.25,slope-curv*1.6+(n3-0.5)*0.1+(n4-0.5)*0.06);
+  // 高处雪厚，陡一点也挂得住；凸起的山肋露岩、凹进去的沟槽积雪
+  float sTh=mix(0.17,0.27,smoothstep(snowLine+80.0,snowLine+520.0,wp.y))+(n5-0.5)*0.07;
+  float snowSlope=1.0-smoothstep(sTh,sTh+0.085,slope-curv*2.0+(n3-0.5)*0.12+(n4-0.5)*0.07);
   float wSnow=clamp(snowAlt*snowSlope*(0.85+0.3*n2),0.0,1.0);
   vec3 snow=vec3(0.80,0.84,0.90)*(0.94+0.08*n4);
   alb=mix(alb,snow,wSnow); rough=mix(rough,0.62,wSnow);
@@ -345,7 +354,8 @@ void main(){
   alb=mix(alb,alb*0.45+vec3(0.0,0.01,0.015),wet); rough=mix(rough,0.18,wet*0.85);
   // ---- 法线细节 ----
   float dk=(0.55-0.3*wSnow)*(1.0-smoothstep(150.0,900.0,dist));
-  vec3 N=detail(wp,Ng,0.11,dk);
+  vec3 N=detail(wp,Ng,0.035,(0.7-0.5*wSnow)*(1.0-smoothstep(400.0,2200.0,dist))*smoothstep(0.12,0.4,slope));
+  N=detail(wp,N,0.11,dk);
   N=detail(wp,N,0.53,dk*0.6*(1.0-smoothstep(30.0,160.0,dist)));
   // ---- 光照 ----
   vec3 L=uSunDir;

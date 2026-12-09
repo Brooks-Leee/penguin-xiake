@@ -89,6 +89,7 @@ const FX = (() => {
     for (let i = 0; i < num; i++) {
       const v = sph(speed * (0.4 + rnd() * 0.6));
       if (o.base) { v[0] += o.base[0]; v[1] += o.base[1]; v[2] += o.base[2]; }
+      if (o.up) { v[1] = Math.abs(v[1]) + o.up * (0.5 + rnd() * 0.5); }
       fx.emit({ p: [p[0] + (rnd() - 0.5) * (o.spread || 0), p[1] + (rnd() - 0.5) * (o.spread || 0), p[2] + (rnd() - 0.5) * (o.spread || 0)], v,
         life: (o.life || 0.8) * (0.6 + rnd() * 0.6), s0: o.s0 || 0.3, s1: o.s1 || 0.05, c: col, a: o.a || 1, stretch: o.stretch || 0,
         drag: o.drag || 2, grav: o.grav || 0, add: o.add !== false, dir: v });

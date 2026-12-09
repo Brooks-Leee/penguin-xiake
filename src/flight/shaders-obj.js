@@ -50,8 +50,8 @@ void main(){
   vec3 col=alb/PI*(uSunE*dif*uSunVis+shIrr(N)*(0.7+0.3*max(N.y,0.0)));
   col+=specSun(N,V,L,rough,f0)*uSunE*uSunVis;
   vec3 R=reflect(-V,N);
-  vec3 F=F_Schlick(f0,max(dot(N,V),0.0));
-  col+=mix(skyL(R),shIrr(R)/PI,rough*rough)*F*(1.0-rough*0.5);
+  vec3 F=F_SchlickR(f0,max(dot(N,V),0.0),rough);
+  col+=mix(skyL(R),shIrr(R)/PI,rough*rough)*F*mix(0.45,1.0,uSunVis);
   col+=vC*vM.z*uGlow*24.0;
   oC=vec4(aerial(col,vW)*OUTK,1.0);
 }
@@ -63,12 +63,17 @@ layout(location=0) in vec2 aUV;
 layout(location=1) in vec4 aI0;   // 圆心, 半径
 layout(location=2) in vec4 aI1;   // 法线, 类型
 layout(location=3) in vec4 aI2;   // 穿过后经过的秒数(<0 没穿), 错过, 是否下一个, 管粗
+uniform float uPx;     // 一个像素对应的视角（弧度）
+uniform float uShell;  // 0 = 环管本体，1 = 外面那层柔光
 out vec3 vW; out vec3 vN; out vec2 vUV; flat out vec4 vI1; flat out vec4 vI2;
 void main(){
   vec3 Z=normalize(aI1.xyz), X=normalize(cross(vec3(0.0,1.0,0.0),Z)), Y=cross(Z,X);
   float hit=aI2.x;
   float R=aI0.w*(1.0+(hit>=0.0?hit*hit*3.0+hit*0.9:0.0));
-  float r=aI2.w*(hit>=0.0?max(1.0-hit*1.2,0.1):1.0);
+  // 远了管子也至少两三个像素粗，几公里外也看得见下一个光圈在哪
+  float dc=length(uCam-aI0.xyz);
+  float r=min(max(aI2.w,dc*uPx*1.4),aI0.w*0.4)*(hit>=0.0?max(1.0-hit*1.2,0.1):1.0);
+  r*=1.0+uShell*(2.6+aI2.z*1.4);
   float u=aUV.x*6.2831853, v=aUV.y*6.2831853;
   vec3 rad=X*cos(u)+Y*sin(u);
   vec3 n=rad*cos(v)+Z*sin(v);
@@ -78,6 +83,7 @@ void main(){
 `;
 SHF.ringFS = `
 uniform vec3 uRingCol[5];
+uniform float uShell;
 in vec3 vW; in vec3 vN; in vec2 vUV; flat in vec4 vI1; flat in vec4 vI2;
 out vec4 oC;
 void main(){
@@ -85,16 +91,26 @@ void main(){
   float f=abs(dot(N,V));
   int ty=int(vI1.w+0.5);
   vec3 c=uRingCol[ty];
-  float flow=0.5+0.5*sin(vUV.x*6.2831853*5.0-uTime*4.0);
-  float core=pow(f,1.6);
-  vec3 col=c*(0.5+2.2*core+1.2*flow*core)+vec3(1.0)*pow(f,10.0)*2.0;
-  float k=1.0+vI2.z*0.7*(0.5+0.5*sin(uTime*7.0));
-  if(vI2.y>0.5){ col=vec3(dot(c,vec3(0.3,0.5,0.2)))*0.25; k=0.5; }
+  float pulse=0.5+0.5*sin(uTime*7.0);
+  // 下一个要穿的亮、会呼吸；其余的暗一些，免得抢眼
+  float k=vI2.z>0.5?1.25+0.45*pulse:0.8;
   float a=vI2.x>=0.0?max(1.0-vI2.x*1.4,0.0):1.0;
   float d=length(uCam-vW);
-  vec3 v=uCam-vW; float oR=d*expAvg(uCam.y,vW.y,8000.0), oM=d*expAvg(uCam.y,vW.y,1200.0);
+  float oR=d*expAvg(uCam.y,vW.y,8000.0), oM=d*expAvg(uCam.y,vW.y,1200.0);
   vec3 T=exp(-(uBetaR*oR+uBetaM*1.11*oM));
-  oC=vec4(col*k*a*T*2.4*OUTK,1.0);
+  bool missed=vI2.y>0.5;
+  if(uShell>0.5){
+    // 柔光：管子正中最亮，往外淡掉；颜色饱和，靠它显出“霓虹”的颜色
+    if(missed) discard;
+    float g=pow(f,2.2)*smoothstep(6.0,45.0,d);
+    oC=vec4(c*g*0.32*k*a*T*OUTK,1.0);
+    return;
+  }
+  float flow=0.5+0.5*sin(vUV.x*6.2831853*5.0-uTime*4.0);
+  float core=pow(f,1.6);
+  vec3 col=c*(0.45+1.3*core+0.9*flow*core)+vec3(1.0)*pow(f,14.0)*0.9;
+  if(missed){ col=vec3(dot(c,vec3(0.3,0.5,0.2)))*0.25; k=0.5; }
+  oC=vec4(col*k*a*T*1.5*OUTK,1.0);
 }
 `;
 // 光圈中间那层“膜”：边缘亮、中间透，每种光圈花纹不同
@@ -126,10 +142,10 @@ void main(){
   if(ty==1) a+=0.32*smoothstep(0.7,1.0,fract(r*3.0+uTime*1.8))*(0.3+0.7*r);
   else if(ty==2) a+=0.26*smoothstep(0.72,1.0,fract(vL.y*2.2-uTime*1.3))*(1.0-r*0.4);
   else if(ty==3){ float an=atan(vL.y,vL.x); a+=0.22*pow(0.5+0.5*sin(an*6.0+uTime*2.2),8.0)*(0.2+0.8*r); }
-  else if(ty==4){ a+=0.2*step(0.5,fract((vL.x+vL.y)*3.0+0.0))*step(0.5,fract((vL.x-vL.y)*3.0))*(0.3+0.7*r)*0.6; }
+  else if(ty==4){ float an=atan(vL.y,vL.x); a+=0.16*pow(0.5+0.5*sin(an*12.0-uTime*1.5),6.0)*smoothstep(0.35,1.0,r); }
   else a+=0.14*smoothstep(0.8,1.0,fract(r*1.5-uTime*0.45))*r;
   float d=length(uCam-vW);
-  a*=smoothstep(4.0,30.0,d)*mix(1.0,0.5,smoothstep(300.0,1500.0,d));
+  a*=smoothstep(8.0,60.0,d)*mix(1.0,0.5,smoothstep(300.0,1500.0,d));
   if(vI2.x>=0.0) a*=max(1.0-vI2.x*3.0,0.0);
   a*=1.0+vI2.z*0.6;
   oC=vec4(c*a*1.5*OUTK,1.0);
@@ -168,30 +184,39 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNor;
 layout(location=2) in vec4 aI0;   // 位置, 相位
 layout(location=3) in vec4 aI1;   // 拾到后经过的秒数(<0 没拾), 大小
-out vec3 vW; out vec3 vN;
+uniform float uPx;
+out vec3 vW; out vec3 vN; flat out float vPh;
 void main(){
   float a=uTime*3.0+aI0.w, c=cos(a), s=sin(a);
-  float sc=aI1.y;
+  float sc=aI1.y*max(1.0,length(uCam-aI0.xyz)*uPx*2.2);   // 远处放大一点，免得只剩一个闪烁的点
   if(aI1.x>=0.0) sc*=max(1.0-aI1.x*6.0,0.0)*(1.0+aI1.x*3.0);
   vec3 p=vec3(aPos.x*c+aPos.z*s,aPos.y,-aPos.x*s+aPos.z*c)*sc;
   vec3 n=vec3(aNor.x*c+aNor.z*s,aNor.y,-aNor.x*s+aNor.z*c);
-  vW=aI0.xyz+p+vec3(0.0,sin(uTime*2.0+aI0.w)*0.22,0.0); vN=n;
+  vW=aI0.xyz+p+vec3(0.0,sin(uTime*2.0+aI0.w)*0.22,0.0); vN=n; vPh=aI0.w;
   gl_Position=uVP*vec4(vW,1.0);
 }
 `;
 SHF.coinFS = `
-in vec3 vW; in vec3 vN;
+in vec3 vW; in vec3 vN; flat in float vPh;
 out vec4 oC;
 void main(){
   vec3 N=normalize(vN); if(!gl_FrontFacing) N=-N;
   vec3 V=normalize(uCam-vW);
-  vec3 f0=vec3(1.0,0.74,0.3);
+  vec3 f0=vec3(1.0,0.66,0.2);
   vec2 bk=bakeAt(vW.xz);
-  float sv=mix(1.0,bk.r,0.8);
-  vec3 col=specSun(N,V,uSunDir,0.26,f0)*uSunE*sv;
+  float sv=mix(1.0,bk.r,0.9);
+  float NdV=max(dot(N,V),0.0);
+  vec3 col=specSun(N,V,uSunDir,0.22,f0)*uSunE*sv;
   vec3 R=reflect(-V,N);
-  col+=mix(skyL(R),shIrr(R)/PI,0.3)*F_Schlick(f0,max(dot(N,V),0.0))*1.3;
-  col+=f0*vec3(0.22,0.16,0.06);
+  // 环境反射：天光偏冷、峡谷里四周是岩壁，压一压天空、掺一点暖色的地面反光，金子才显得金
+  vec3 env=(shIrr(R)/PI*0.7+skyL(R)*0.16*clamp(R.y*1.5+0.6,0.0,1.0))*mix(0.35,1.0,bk.g);
+  env=mix(env,vec3(dot(env,vec3(0.3,0.5,0.2)))*vec3(1.3,0.95,0.55),0.6);
+  col+=env*F_Schlick(f0,NdV)*1.4;
+  // 游戏里的金币要自己会发一点光：远处也是一串亮点（背阴处收一点，免得被自动曝光拉成白的）
+  col+=vec3(1.0,0.55,0.12)*(0.1+0.2*sv)*(1.0+1.4*pow(1.0-NdV,2.0));
+  // 一道扫过的高光
+  float gl=pow(max(sin(uTime*2.6+vPh*1.7),0.0),60.0);
+  col+=vec3(1.0,0.8,0.45)*gl*2.5*(0.4+0.6*sv);
   oC=vec4(aerial(col,vW)*OUTK,1.0);
 }
 `;
@@ -226,12 +251,12 @@ void main(){
   vec3 N=normalize(vN); if(!gl_FrontFacing) N=-N;
   vec3 V=normalize(uCam-vW);
   vec2 bk=bakeAt(vW.xz);
-  vec3 alb=vT<0.25?vec3(0.07,0.05,0.035):mix(vec3(0.016,0.032,0.015),vec3(0.04,0.055,0.022),fract(vR*7.31))*(0.6+0.6*vT);
-  float ao=mix(0.3,1.0,smoothstep(0.05,0.95,vH))*mix(1.0,bk.g,0.7);
+  vec3 alb=vT<0.25?vec3(0.08,0.06,0.045):mix(vec3(0.028,0.05,0.022),vec3(0.06,0.075,0.03),fract(vR*7.31))*(0.65+0.55*vT);
+  float ao=mix(0.4,1.0,smoothstep(0.05,0.95,vH))*mix(1.0,bk.g,0.6);
   float NdL=dot(N,uSunDir);
   float dif=clamp((NdL+0.4)/1.4,0.0,1.0);
   float sv=bk.r*mix(0.5,1.0,smoothstep(0.1,0.8,vH));
-  vec3 col=alb/PI*(uSunE*dif*sv+shIrr(N)*ao);
+  vec3 col=alb/PI*(uSunE*dif*sv+(shIrr(N)*0.75+shIrr(vec3(0.0,1.0,0.0))*0.35)*ao);
   col+=alb*uSunE*sv*pow(max(dot(-V,uSunDir),0.0),5.0)*0.35*vT;
   oC=vec4(aerial(col,vW)*OUTK,1.0);
 }
@@ -248,6 +273,7 @@ uniform vec3 uCamR;
 uniform vec3 uCamU;
 out vec2 vQ; out vec4 vC; flat out float vS;
 void main(){
+  float dc=length(uCam-aP.xyz);
   vec2 q=vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.0-1.0;
   vec3 ax=uCamR, ay=uCamU; float sx=aP.w, sy=aP.w;
   if(aV.w>0.0){
@@ -256,6 +282,7 @@ void main(){
   }
   vec3 p=aP.xyz+ax*q.x*sx*0.5+ay*q.y*sy*0.5;
   vQ=q; vC=aC; vS=aV.w;
+  vC.a*=smoothstep(0.8,4.5,dc);   // 贴脸的粒子淡掉，免得糊满屏
   gl_Position=uVP*vec4(p,1.0);
 }
 `;

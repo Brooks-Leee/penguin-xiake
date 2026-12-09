@@ -118,8 +118,16 @@ const Sfx = (() => {
     function shield() { if (!ready()) return; const t = ac.currentTime; tone(1760, t, 0.6, 'sine', 0.15, 880); tone(2637, t, 0.4, 'sine', 0.07); hiss(t, 0.3, 4000, 1500, 0.2); }
     function swell() { if (!ready()) return; const t = ac.currentTime; tone(196, t, 1.6, 'sine', 0.06, 262, 0.4); }
     function click() { if (!ready()) return; tone(880, ac.currentTime, 0.08, 'triangle', 0.06); }
+    // 开伞：伞包拽出的嘶声 → 伞衣兜满风的一声闷响 → 几下扑棱
+    function chute() {
+      if (!ready()) return; const t = ac.currentTime;
+      hiss(t, 0.5, 250, 2200, 0.4, 0.9); tone(62, t + 0.45, 0.5, 'sine', 0.6, 38); hiss(t + 0.45, 0.4, 800, 180, 0.45, 0.8, 'lowpass');
+      for (let i = 0; i < 6; i++) hiss(t + 0.65 + i * 0.085, 0.07, 1000, 650, 0.13 * (1 - i / 6), 2);
+    }
+    function splash() { if (!ready()) return; const t = ac.currentTime; hiss(t, 1.2, 3200, 280, 0.55, 0.6, 'lowpass'); tone(120, t, 0.3, 'sine', 0.3, 50); hiss(t + 0.05, 0.7, 5200, 1500, 0.22, 1.2); }
+    function land() { if (!ready()) return; const t = ac.currentTime; hiss(t, 0.5, 700, 200, 0.4, 0.8, 'lowpass'); tone(85, t, 0.25, 'sine', 0.35, 50); }
 
-    return { resume, setOn, update, coin, ring, chain, near, prox, combo, lost, crash, skim, brush, jump, shield, swell, click, get on() { return on; } };
+    return { resume, setOn, update, coin, ring, chain, near, prox, combo, lost, crash, skim, brush, jump, shield, swell, click, chute, splash, land, get on() { return on; } };
   }
   return { create };
 })();
