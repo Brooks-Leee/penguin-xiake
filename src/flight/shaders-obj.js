@@ -303,65 +303,81 @@ void main(){
 }
 `;
 
-// ---------- 云海：远离航线的山谷里铺一层，在“云层厚度”里走几步算散射，碰到山体就停 ----------
+// ---------- 云海：远离航线的山谷里铺一层“棉花包”。云顶当成高度场去找交点（像地形那样），再按法线打光；
+// 离航线越近云顶越往下沉，航线上空是晴的。镜头在云层高度里时，再画一张云底平面接住往下看的视线 ----------
 SHF.cloudVS = `
 layout(location=0) in vec2 aXZ;
 uniform float uTop;
+uniform float uThick;
+uniform float uPlane;   // 0 = 云顶平面，1 = 云底平面
 out vec3 vW;
-void main(){ vW=vec3(uCam.x+aXZ.x,uTop,uCam.z+aXZ.y); gl_Position=uVP*vec4(vW,1.0); }
+void main(){ vW=vec3(uCam.x+aXZ.x,uTop-uThick*uPlane,uCam.z+aXZ.y); gl_Position=uVP*vec4(vW,1.0); }
 `;
 SHF.cloudFS = `
 uniform sampler2D uNoise;
 uniform float uTop;
 uniform float uThick;
+uniform float uPlane;
 uniform vec4 uBox;     // 航线包围盒中心 xz, 半宽 xz
 uniform vec2 uSplit;   // 这一遍负责的距离段
 in vec3 vW;
 out vec4 oC;
 float sdBox(vec2 p,vec2 b){ vec2 d=abs(p)-b; return length(max(d,0.0))+min(max(d.x,d.y),0.0); }
-float den(vec3 p){
-  float m=smoothstep(1300.0,2600.0,sdBox(p.xz-uBox.xy,uBox.zw));
-  if(m<=0.0) return 0.0;
-  vec2 q=p.xz*0.00028+vec2(uTime*0.0018,uTime*0.0011);
-  float n=texture(uNoise,q).r*0.55+texture(uNoise,q*2.7+0.31).g*0.3+texture(uNoise,q*7.9+0.73).b*0.15;
-  float top=uTop-uThick*0.55*(1.0-smoothstep(0.35,0.75,n));   // 云顶起伏
-  float hFall=smoothstep(top,top-uThick*0.35,p.y)*smoothstep(uTop-uThick,uTop-uThick*0.7,p.y);
-  return m*hFall*smoothstep(0.3,0.55,n);
+float cMask(vec2 xz){ return smoothstep(1100.0,2800.0,sdBox(xz-uBox.xy,uBox.zw)); }
+const float PUFF=300.0;
+float cTop(vec2 xz){
+  float m=cMask(xz);
+  if(m<=0.0) return -1e4;
+  vec2 q=xz*0.0006+vec2(uTime*0.0012,uTime*0.0007);
+  float b=texture(uNoise,q).r*0.55+texture(uNoise,q*2.9+0.37).g*0.28+texture(uNoise,q*8.7+0.71).b*0.17;
+  float puff=smoothstep(0.12,0.92,b);
+  // 偶尔有个云洞，透过去能看见谷底
+  return uTop-PUFF*(1.0-sqrt(puff))-(1.0-m)*(uThick+80.0)-(1.0-smoothstep(0.1,0.2,b))*(uThick+40.0);
 }
 void main(){
   float dist=length(vW-uCam);
   if(dist<uSplit.x||dist>=uSplit.y) discard;
-  vec3 dir=(vW-uCam)/dist;
-  // 进入点：从上往下看是这个平面；从下往上看就倒过来
   float bot=uTop-uThick;
-  float t0=dist, t1;
-  if(uCam.y>uTop){ t1=dir.y<-1e-4?(bot-uCam.y)/dir.y:t0+4000.0; }
-  else { t1=t0; t0=dir.y>1e-4?max((bot-uCam.y)/dir.y,0.0):0.0; }
-  t1=min(t1,t0+5000.0);
-  float T=1.0; vec3 acc=vec3(0.0);
-  vec3 sunC=uSunE*(0.6+1.6*pow(max(dot(dir,uSunDir),0.0),8.0));
-  vec3 amb=shIrr(vec3(0.0,1.0,0.0))*0.9;
-  const int N=10;
-  float dt=(t1-t0)/float(N);
-  for(int i=0;i<N;i++){
-    float t=t0+(float(i)+0.5)*dt;
+  bool inside=uCam.y>bot&&uCam.y<uTop;
+  if(uPlane>0.5&&!inside) discard;
+  vec3 dir=(vW-uCam)/dist;
+  // 光线在云层厚度里的那一段
+  float t1=(uTop-uCam.y)/dir.y, t2=(bot-uCam.y)/dir.y;
+  float ta=max(min(t1,t2),0.0), tb=min(max(t1,t2),ta+7000.0);
+  // 一路上都在晴空区就不用走了
+  if(cMask((uCam+dir*ta).xz)+cMask((uCam+dir*tb).xz)+cMask((uCam+dir*(ta+tb)*0.5).xz)<0.001) discard;
+  const int NS=10;
+  float dt=(tb-ta)/float(NS);
+  // 每个像素起点错开一点：步子大时不出成排的条纹，二分细化后又能贴准
+  float jit=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+  float tPrev=ta, tHit=-1.0;
+  for(int i=0;i<=NS;i++){
+    float t=min(ta+dt*(float(i)+jit),tb);
     vec3 p=uCam+dir*t;
     if(p.y<terrainH(p.xz)) break;
-    float d=den(p);
-    if(d>0.001){
-      float depthTop=max(uTop-p.y,0.0);
-      float ts=exp(-depthTop*0.012/max(uSunDir.y,0.15));
-      vec3 S=(sunC*ts*0.11+amb*mix(0.35,1.0,ts))*0.9;
-      float a=1.0-exp(-d*dt*0.02);
-      acc+=T*a*S; T*=1.0-a;
-      if(T<0.03) break;
-    }
+    if(p.y<cTop(p.xz)&&p.y>bot-1.0){ tHit=t; break; }
+    tPrev=t;
   }
-  float al=1.0-T;
-  if(al<0.004) discard;
-  vec3 c=acc/max(al,1e-3);
-  vec3 pm=uCam+dir*t0;
-  oC=vec4(aerial(c,pm)*al*OUTK,al);
+  if(tHit<0.0) discard;
+  float lo=tPrev, hi=tHit;
+  for(int i=0;i<5;i++){ float mid=(lo+hi)*0.5; vec3 p=uCam+dir*mid; if(p.y<cTop(p.xz)&&p.y>bot-1.0) hi=mid; else lo=mid; }
+  vec3 p=uCam+dir*hi;
+  float h=cTop(p.xz), tg=terrainH(p.xz);
+  vec3 N;
+  if(p.y<bot+5.0) N=vec3(0.0,-1.0,0.0);
+  else {
+    float e=30.0; N=normalize(vec3(-(cTop(p.xz+vec2(e,0.0))-h),e,-(cTop(p.xz+vec2(0.0,e))-h)));
+    // 再叠一层细小的起伏，云顶不至于像一张纸
+    vec2 q=p.xz*0.006+uTime*0.002; vec4 nn=texture(uNoise,q);
+    N=normalize(N+vec3(nn.r-0.5,0.0,nn.g-0.5)*0.5);
+  }
+  // 打光：云是半透的，背光面也不会黑；棉花包之间的凹处暗一点；逆光时边上亮一圈
+  float k=clamp((p.y-(uTop-PUFF))/PUFF,0.0,1.0);
+  float dif=clamp(dot(N,uSunDir)*0.85+0.3,0.12,1.0)*mix(0.6,1.0,k);
+  float silver=pow(max(dot(dir,uSunDir),0.0),10.0)*0.8*(1.0-abs(N.y));
+  vec3 c=(uSunE*dif*(1.0+silver)+shIrr(N)*mix(0.6,1.05,k))*0.88/PI;
+  float a=smoothstep(0.0,35.0,h-tg)*smoothstep(0.0,50.0,h-bot);
+  oC=vec4(aerial(c,p)*a*OUTK,a);
 }
 `;
 

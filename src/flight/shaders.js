@@ -344,8 +344,8 @@ void main(){
   float snowAlt=smoothstep(snowLine-90.0,snowLine+90.0,wp.y);
   // 边界用高频噪声抖开，雪和岩的交界才像风吹出来的碎边
   // 高处雪厚，陡一点也挂得住；凸起的山肋露岩、凹进去的沟槽积雪
-  float sTh=mix(0.17,0.27,smoothstep(snowLine+80.0,snowLine+520.0,wp.y))+(n5-0.5)*0.07;
-  float snowSlope=1.0-smoothstep(sTh,sTh+0.085,slope-curv*2.0+(n3-0.5)*0.12+(n4-0.5)*0.07);
+  float sTh=mix(0.17,0.3,smoothstep(snowLine+80.0,snowLine+520.0,wp.y))+(n5-0.5)*0.05;
+  float snowSlope=1.0-smoothstep(sTh,sTh+0.085,slope-curv*2.0+(n3-0.5)*0.08+(n4-0.5)*0.05);
   float wSnow=clamp(snowAlt*snowSlope*(0.85+0.3*n2),0.0,1.0);
   vec3 snow=vec3(0.80,0.84,0.90)*(0.94+0.08*n4);
   alb=mix(alb,snow,wSnow); rough=mix(rough,0.62,wSnow);

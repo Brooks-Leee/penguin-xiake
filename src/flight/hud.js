@@ -45,7 +45,7 @@ const HUD = (() => {
         <div><kbd>W</kbd><kbd>S</kbd> 俯冲 / 拉起</div><div><kbd>A</kbd><kbd>D</kbd> 压坡度转弯</div>
         <div><kbd>空格</kbd> 火箭推进</div><div><kbd>C</kbd> 换镜头　<kbd>Esc</kbd> 暂停</div>
       </div>
-      <div class="t-touch" id="tTouch"><div>左半屏拖动：转向与俯仰</div><div>右下按住：火箭推进</div></div>
+      <div class="t-touch" id="tTouch"><div>按住屏幕拖动：上推俯冲、下拉抬头、左右转弯</div><div>右下按住：火箭推进</div></div>
       <div class="t-legend">
         <span><i class="lg ring"></i>光圈 连击加倍</span><span><i class="lg boost"></i>加速光圈</span><span><i class="lg lift"></i>上升气流</span><span><i class="lg item"></i>道具光圈</span><span><i class="coin-ico"></i>金币</span>
       </div>

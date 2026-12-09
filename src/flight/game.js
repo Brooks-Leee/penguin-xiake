@@ -19,7 +19,7 @@
   const QUAL = {
     high: { nearRes: 2048, farRes: 512, bakeRes: 1024, grid: 16, r0: 210, dpr: 2, maxPx: 3.7e6, msaa: 4, trees: 1, treeFar: 1400, cloudSteps: 10, label: '高' },
     mid: { nearRes: 2048, farRes: 512, bakeRes: 1024, grid: 16, r0: 160, dpr: 1.5, maxPx: 2.1e6, msaa: 4, trees: 0.8, treeFar: 1100, cloudSteps: 8, label: '中' },
-    low: { nearRes: 1024, farRes: 256, bakeRes: 512, grid: 8, r0: 150, dpr: 1, maxPx: 1.0e6, msaa: 0, trees: 0.55, treeFar: 800, cloudSteps: 5, label: '低' },
+    low: { nearRes: 1024, farRes: 256, bakeRes: 512, grid: 8, r0: 150, dpr: 1, maxPx: 1.0e6, msaa: 0, trees: 0.55, treeFar: 800, cloudSteps: 6, label: '低' },
   };
   let qName = params.get('q') || store.get('rsq') || (coarse ? 'mid' : 'high');
   if (!QUAL[qName]) qName = 'mid';
@@ -86,7 +86,7 @@
       gem: mk(SO + SHF.gemVS, SO + SHF.gemFS, 'gem'),
       coin: mk(SO + SHF.coinVS, SO + SHF.coinFS, 'coin'),
       tree: mk(SO + SHF.treeVS, SO + SHF.treeFS, 'tree'),
-      cloud: mk(SO + SHF.cloudVS, SO + SHF.cloudFS.replace('const int N=10;', 'const int N=' + Q.cloudSteps + ';'), 'cloud'),
+      cloud: mk(SO + SHF.cloudVS, SO + SHF.cloudFS.replace('const int NS=10;', 'const int NS=' + Q.cloudSteps + ';'), 'cloud'),
       water: mk(SO + SHF.waterVS, SO + SHF.waterFS, 'water'),
     };
     // 自动曝光：两张 1×1 来回倒
@@ -214,10 +214,20 @@
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    // 动态分辨率：显卡跟不上时把渲染分辨率往下调（最多到 55%），宽裕了再慢慢调回来
+    const dyn = { scale: 1, acc: 0, n: 0, t: 0, cool: 0 };
+    function dynRes(dtMs) {
+      if (params.has('fixres') || document.hidden || dtMs > 200) return;
+      dyn.acc += dtMs; dyn.n++; dyn.t += dtMs; dyn.cool = Math.max(0, dyn.cool - dtMs);
+      if (dyn.t < 1500) return;
+      const avg = dyn.acc / dyn.n; dyn.acc = dyn.n = dyn.t = 0;
+      if (avg > 23 && dyn.scale > 0.56) { dyn.scale = Math.max(0.55, dyn.scale * 0.86); dyn.cool = 4000; }
+      else if (avg < 17.5 && dyn.scale < 1 && dyn.cool <= 0) dyn.scale = Math.min(1, dyn.scale * 1.07);
+    }
     function resize() {
       const dpr = Math.min(Q.dpr, devicePixelRatio || 1);
       let w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
-      const k = Math.min(1, Math.sqrt(Q.maxPx / (w * h)));
+      const k = Math.min(1, Math.sqrt(Q.maxPx / (w * h))) * dyn.scale;
       w = Math.max(2, Math.round(w * k)); h = Math.max(2, Math.round(h * k));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       makeTargets(w, h);
@@ -616,7 +626,9 @@
       gl.uniform4f(P.cloud.u.uBox, (C.bbox[0] + C.bbox[2]) / 2, (C.bbox[1] + C.bbox[3]) / 2, (C.bbox[2] - C.bbox[0]) / 2, (C.bbox[3] - C.bbox[1]) / 2);
       gl.uniform2f(P.cloud.u.uSplit, near ? 0 : SPLIT, near ? SPLIT : 1e9);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      gl.bindVertexArray(cloudPlane.vao); gl.drawElements(gl.TRIANGLES, cloudPlane.count, gl.UNSIGNED_SHORT, 0);
+      gl.bindVertexArray(cloudPlane.vao);
+      gl.uniform1f(P.cloud.u.uPlane, 0); gl.drawElements(gl.TRIANGLES, cloudPlane.count, gl.UNSIGNED_SHORT, 0);
+      if (cam.pos[1] > CLOUD_TOP - CLOUD_THICK && cam.pos[1] < CLOUD_TOP) { gl.uniform1f(P.cloud.u.uPlane, 1); gl.drawElements(gl.TRIANGLES, cloudPlane.count, gl.UNSIGNED_SHORT, 0); }
       // 光圈（加性）
       if (ringM.n) {
         gl.blendFunc(gl.ONE, gl.ONE);
@@ -742,7 +754,7 @@
           case 'ringMiss': hud.pop('错过光圈', 'bad'); break;
           case 'comboLost': if (e.combo >= 3) { hud.pop('连击中断', 'bad'); sfx.lost(); } break;
           case 'coin':
-            FX.burst(fx, e.coin.p, [5, 3.6, 1.2], 10, 7, { life: 0.5, s0: 0.35, s1: 0.04, base: run.f.vel.map((v) => v * 0.6) });
+            FX.burst(fx, e.coin.p, [5, 3.4, 1.0], 9, 6, { life: 0.35, s0: 0.16, s1: 0.03, base: run.f.vel.map((v) => v * 0.88) });
             sfx.coin(e.streak); break;
           case 'chain': hud.pop('整串金币 +' + e.pts, 'coin'); sfx.chain(); break;
           case 'nearMiss': hud.pop('极限擦边 +' + e.pts, 'near'); sfx.near(); break;
@@ -883,6 +895,7 @@
     }
     window.RS.game = { get run() { return run; }, get mode() { return mode; }, begin, restart, ff, setAuto(v) { auto = v; }, get fx() { return fx.count; } };
     function loop(now) {
+      dynRes(now - last);
       const dt = Math.min(0.05, (now - last) / 1000); last = now; frameDt = dt;
       if (!paused) {
         simT += dt;
