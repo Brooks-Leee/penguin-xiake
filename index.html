@@ -3,87 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>剑客村长 · 小池塘</title>
-<meta name="claude:search" content="一款俯视角移轴微缩风格的 WebGL 小游戏。玩家操控一只戴斗笠、背长剑的剑客村长，在草地上走动、挥剑割草、肚皮滑行，在池塘里游泳激起涟漪，惊动锦鲤、睡莲和蝴蝶。草地里有狗尾巴草、蒲公英、蘑菇和灌木，挥剑有三段连招，第三招跳起滞空蓄力再砸地。草丛里还有会蹦着追人的蘑菇小妖。第二张地图芦苇荡：夕阳下大片被风吹斜的芦苇泡在浅水里，一条小径通向一棵大树，树下坐着黑化的自己「心魔」，出招前地上亮起红色范围，可以格挡，卡准时机是完美格挡。声音全部由代码现场合成。画面像一张微缩模型照片，上下虚化、中间清晰。">
-<link rel="stylesheet" href="src/ui.css">
+<title>火箭飞鼠 · 雪鹰峰翼装速降</title>
+<meta name="claude:search" content="一款写实风格的火箭翼装飞行 WebGL 游戏。玩家穿着带火箭背包的翼装从雪鹰峰顶起跳，一路俯冲断崖、贴着冰脊飞、穿过风口和一线峡，借上升气流翻过山梁，掠过松涛林海和瀑布河谷，最后在镜湖上空开伞落地。路线上有普通光圈、加速光圈、上升气流光圈和道具光圈（磁铁、护盾、双倍金币、无限火箭），还有成串的金币，贴地飞行和擦树而过都会加分连击。画面用物理大气散射、PBR 材质、烘焙阴影和胶片色调映射，地形按航线程序生成，声音全部由代码现场合成。">
+<link rel="stylesheet" href="src/flight/ui.css">
 </head>
 <body>
 <div id="app">
-<canvas id="c" tabindex="-1" aria-label="剑客村长游戏画面"></canvas>
-<header id="location-hud">
-  <div id="title"><b aria-label="剑客村长">剑客<br>村长</b><span>小池塘</span></div>
-  <p id="foeCount" hidden></p>
-  <p id="routeHint" hidden>沿浅水小径，走到老树下</p>
-  <div id="pHud" aria-hidden="true">
-    <span id="pHealthLabel">气血</span>
-    <div class="bar" id="pHealth" role="meter" aria-labelledby="pHealthLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="pLag"></i><i id="pHp"></i></div>
-  </div>
-</header>
-<button id="gear" type="button" class="hud-button" aria-expanded="false" aria-controls="panel"><i class="tuning-icon" aria-hidden="true"></i>设置</button>
-<div id="settingsBackdrop" aria-hidden="true" hidden></div>
-<aside id="panel" aria-label="游戏设置" hidden>
-  <div class="panel-heading"><h2>设置</h2><button id="closePanel" type="button" aria-label="关闭设置">×</button></div>
-  <div id="panelScroll" tabindex="0" role="region" aria-label="设置选项">
-    <div class="panel-section">
-      <div class="row"><span id="mapLabel">地图</span><div class="seg" role="group" aria-labelledby="mapLabel"><button data-map="pond">小池塘</button><button data-map="marsh">芦苇荡</button></div></div>
-      <div class="row"><span id="qualityLabel">画质</span><div class="seg" role="group" aria-labelledby="qualityLabel"><button data-q="low">低</button><button data-q="mid">中</button><button data-q="high">高</button></div></div>
-    </div>
-    <div class="panel-section">
-      <label for="sTime"><span id="timeLabel">时辰</span><input id="sTime" type="range" min="0" max="1" step="0.005"></label>
-      <label for="sWind">风力<input id="sWind" type="range" min="0" max="2" step="0.01"></label>
-      <label for="sBlur">移轴虚化<input id="sBlur" type="range" min="0" max="1.8" step="0.01"></label>
-      <label for="sBand">清晰范围<input id="sBand" type="range" min="0.02" max="0.3" step="0.005"></label>
-      <label for="sSat">色彩浓度<input id="sSat" type="range" min="0.7" max="1.7" step="0.01"></label>
-    </div>
-    <div class="panel-section">
-      <label for="sVol">音量<input id="sVol" type="range" min="0" max="1" step="0.01"></label>
-      <div class="row"><label class="tog" for="sMusic"><input id="sMusic" type="checkbox">配乐</label></div>
-    </div>
-    <div class="panel-footer"><span id="fps"></span><button id="reset" type="button">恢复默认</button></div>
-  </div>
-</aside>
-<div id="help">
-  <details>
-    <summary class="hud-button">操作指南</summary>
-    <dl class="key-guide">
-      <dt>跑动</dt><dd><kbd>WASD</kbd></dd>
-      <dt>步行</dt><dd>移动时按住 <kbd>Shift</kbd></dd>
-      <dt>挥剑连招</dt><dd><kbd>左键</kbd></dd>
-      <dt>蓄力跳劈</dt><dd>按住左键后松开</dd>
-      <dt>肚皮滑行</dt><dd><kbd>空格</kbd></dd>
-      <dt>按住格挡</dt><dd><kbd>右键</kbd></dd>
-      <dt>缩放镜头</dt><dd><kbd>滚轮</kbd></dd>
-      <dt>点水面起涟漪</dt><dd><kbd>中键</kbd></dd>
-      <dt>静音</dt><dd><kbd>M</kbd></dd>
-    </dl>
-  </details>
-  <div class="quick-keys" aria-hidden="true"><span><kbd>WASD</kbd>跑</span><span><kbd>Shift</kbd>走</span><span><kbd>左键</kbd>攻击</span><span><kbd>右键</kbd>格挡</span><span><kbd>空格</kbd>滑行</span></div>
-</div>
-<div id="toast" role="status"></div>
-<div id="bossHud" aria-hidden="true">
-  <div class="boss-heading"><b>心魔</b><span id="bState" hidden></span></div>
-  <div class="boss-bars">
-    <span id="bHealthLabel">气血</span><div class="bar" id="bHealth" role="meter" aria-labelledby="bHealthLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="bLag"></i><i id="bHp"></i></div>
-    <span id="bStanceLabel">架势</span><div class="bar post" id="bStance" role="meter" aria-labelledby="bStanceLabel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="bPost"></i></div>
-  </div>
-</div>
-<div id="pops" aria-hidden="true"></div>
-<div id="banner" role="status"><b></b><span></span></div>
-<div id="touchUI">
-  <div id="stick"><div id="knob"></div></div>
-  <button id="bSlash" class="tbtn" aria-label="挥剑，长按蓄力">剑<span>长按蓄力</span></button>
-  <button id="bSlide" class="tbtn" aria-label="肚皮滑行">滑</button>
-  <button id="bGuard" class="tbtn" aria-label="按住格挡">挡</button>
-</div>
-<div id="load">正在铺草…</div>
+<canvas id="c" tabindex="-1" aria-label="火箭飞鼠游戏画面"></canvas>
+<div id="load"><b>火箭飞鼠</b><span id="loadText">正在勘测航线…</span><i id="loadBar"></i></div>
 </div>
 <script src="src/core.js"></script>
-<script src="src/shaders.js"></script>
-<script src="src/world.js"></script>
-<script src="src/glb.js"></script>
-<script src="src/marsh.js"></script>
-<script src="src/audio.js"></script>
-<script src="src/boss.js"></script>
-<script src="src/game.js"></script>
+<script src="src/flight/shaders.js"></script>
+<script src="src/flight/shaders-obj.js"></script>
+<script src="src/flight/course.js"></script>
+<script src="src/flight/sky.js"></script>
+<script src="src/flight/terrain.js"></script>
+<script src="src/flight/flyer.js"></script>
+<script src="src/flight/play.js"></script>
+<script src="src/flight/meshes.js"></script>
+<script src="src/flight/fx.js"></script>
+<script src="src/flight/hud.js"></script>
+<script src="src/flight/audio.js"></script>
+<script src="src/flight/game.js"></script>
 </body>
 </html>
